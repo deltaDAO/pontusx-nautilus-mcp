@@ -2,13 +2,11 @@ import { Inject, Injectable } from '@nestjs/common'
 import {
   createLogger,
   type EscrowPaymentQuote,
-  IpfsRemoteStore,
   type LogEvent,
   type LoggingLevel,
   Nautilus,
   type ProviderFeeQuote,
-  type RemoteStore,
-  S3RemoteStore
+  type RemoteStore
 } from '@deltadao/nautilus'
 import { Contract, formatUnits, getAddress, JsonRpcProvider, parseUnits, type Provider } from 'ethers'
 import type { Logger } from 'pino'
@@ -26,6 +24,7 @@ import {
   type WaltIdService
 } from '../contracts.js'
 import type { SignerClient } from '../signer/signer-client.js'
+import { createRemoteStore } from './remote-store.js'
 
 export interface PaymentToken {
   address: string
@@ -155,27 +154,7 @@ export class NautilusService implements NautilusProvider {
   }
 
   private remoteStore(): RemoteStore {
-    const c = this.config
-    if (c.REMOTE_STORE === 's3') {
-      for (const value of [c.S3_WRITE_SECRET_ACCESS_KEY, c.S3_READ_SECRET_ACCESS_KEY]) this.registry.register(value)
-      return new S3RemoteStore({
-        endpoint: c.S3_ENDPOINT as string,
-        region: c.S3_REGION,
-        bucket: c.S3_BUCKET as string,
-        prefix: 'ddo/',
-        forcePathStyle: c.S3_FORCE_PATH_STYLE,
-        writeCredentials: {
-          accessKeyId: c.S3_WRITE_ACCESS_KEY_ID as string,
-          secretAccessKey: c.S3_WRITE_SECRET_ACCESS_KEY as string
-        },
-        readCredentials: {
-          accessKeyId: c.S3_READ_ACCESS_KEY_ID as string,
-          secretAccessKey: c.S3_READ_SECRET_ACCESS_KEY as string
-        },
-        allowInsecureTransport: c.ALLOW_INSECURE_HTTP
-      })
-    }
-    return new IpfsRemoteStore({ uploadUrl: c.IPFS_UPLOAD_URL as string, allowInsecureTransport: c.ALLOW_INSECURE_HTTP })
+    return createRemoteStore(this.config, this.registry)
   }
 
   /** nautilus's events are already redacted; the output guard runs over them once more. */

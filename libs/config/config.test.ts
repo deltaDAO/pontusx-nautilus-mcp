@@ -18,7 +18,8 @@ const gatewayEnv = (overrides: Record<string, string | undefined> = {}): NodeJS.
   RPC_URL: 'https://rpc.example.com',
   OCEAN_NODE_URL: 'https://node.example.com',
   REMOTE_STORE: 'ipfs',
-  IPFS_UPLOAD_URL: 'https://ipfs.example.com',
+  IPFS_UPLOAD_URL: 'https://ipfs.example.com/pinning/pinFileToIPFS',
+  IPFS_GATEWAY_URL: 'https://gateway.example.com',
   SIGNER_URL: 'https://signer.internal:3001',
   SIGNER_TLS_CERT: '/tls/tls.crt',
   SIGNER_TLS_KEY: '/tls/tls.key',
@@ -130,5 +131,74 @@ describe('_FILE secrets', () => {
 
   it('fails when the file is missing', () => {
     assert.throws(() => withFileSecrets({ A_FILE: join(dir, 'missing') }), /ENOENT/)
+  })
+})
+
+describe('default network', () => {
+  const devEURAU = '0xD35141583f374d401fee1BFdDc35910E1D33a588'
+
+  it('defaults to OP Sepolia, its public RPC and devEURAU', () => {
+    const config = loadConfig(gatewayConfigSchema, gatewayEnv({ CHAIN_ID: undefined, RPC_URL: undefined }))
+    assert.equal(config.CHAIN_ID, 11155420)
+    assert.equal(config.RPC_URL, 'https://sepolia.optimism.io')
+    assert.equal(config.PAYMENT_TOKEN, devEURAU)
+  })
+
+  it('treats empty variables as unset', () => {
+    const config = loadConfig(gatewayConfigSchema, gatewayEnv({ CHAIN_ID: '', RPC_URL: '', PAYMENT_TOKEN: '' }))
+    assert.equal(config.CHAIN_ID, 11155420)
+    assert.equal(config.PAYMENT_TOKEN, devEURAU)
+  })
+
+  it('keeps an explicit payment token and needs an RPC for unknown chains', () => {
+    const other = '0x1B083D8584dd3e6Ff37d04a6e7e82b5F622f3985'
+    assert.equal(loadConfig(gatewayConfigSchema, gatewayEnv({ CHAIN_ID: '11155420', PAYMENT_TOKEN: other })).PAYMENT_TOKEN, other)
+    assert.equal(loadConfig(gatewayConfigSchema, gatewayEnv({ CHAIN_ID: '11155111' })).PAYMENT_TOKEN, undefined)
+    assert.throws(() => loadConfig(gatewayConfigSchema, gatewayEnv({ CHAIN_ID: '11155111', RPC_URL: undefined })), /RPC_URL/)
+  })
+
+  it('gives the signer the same defaults', () => {
+    const config = loadConfig(signerConfigSchema, signerEnv({ CHAIN_ID: undefined, RPC_URL: undefined }))
+    assert.equal(config.CHAIN_ID, 11155420)
+    assert.equal(config.RPC_URL, 'https://sepolia.optimism.io')
+  })
+})
+
+describe('DDO store', () => {
+  const s3 = {
+    REMOTE_STORE: 's3',
+    IPFS_UPLOAD_URL: undefined,
+    IPFS_GATEWAY_URL: undefined,
+    S3_ENDPOINT: 'https://s3.customer.example',
+    S3_BUCKET: 'ddos',
+    S3_WRITE_ACCESS_KEY_ID: 'write-id',
+    S3_WRITE_SECRET_ACCESS_KEY: 'write-secret',
+    S3_READ_ACCESS_KEY_ID: 'read-id',
+    S3_READ_SECRET_ACCESS_KEY: 'read-secret'
+  }
+
+  it('defaults to IPFS with an upload probe and read-back', () => {
+    const config = loadConfig(gatewayConfigSchema, gatewayEnv({ REMOTE_STORE: undefined }))
+    assert.equal(config.REMOTE_STORE, 'ipfs')
+    assert.equal(config.IPFS_PROBE, 'upload')
+    assert.equal(config.IPFS_VERIFY, true)
+  })
+
+  it('needs a read-back gateway for a pinning service, but not for Kubo or with IPFS_VERIFY=false', () => {
+    invalid(() => loadConfig(gatewayConfigSchema, gatewayEnv({ IPFS_GATEWAY_URL: undefined })), 'IPFS_GATEWAY_URL')
+    const kubo = gatewayEnv({ IPFS_GATEWAY_URL: undefined, IPFS_UPLOAD_URL: 'https://ipfs.example.com/api/v0/add' })
+    assert.equal(loadConfig(gatewayConfigSchema, kubo).IPFS_GATEWAY_URL, undefined)
+    assert.equal(loadConfig(gatewayConfigSchema, gatewayEnv({ IPFS_GATEWAY_URL: undefined, IPFS_VERIFY: 'false' })).IPFS_VERIFY, false)
+  })
+
+  it('accepts the customer S3 bucket with separate write and read keys', () => {
+    const config = loadConfig(gatewayConfigSchema, gatewayEnv(s3))
+    assert.equal(config.REMOTE_STORE, 's3')
+    assert.equal(config.S3_PREFIX, 'ddo/')
+  })
+
+  it('requires every S3 key and refuses a shared read/write key', () => {
+    invalid(() => loadConfig(gatewayConfigSchema, gatewayEnv({ ...s3, S3_READ_SECRET_ACCESS_KEY: undefined })), 'S3_READ_SECRET_ACCESS_KEY')
+    invalid(() => loadConfig(gatewayConfigSchema, gatewayEnv({ ...s3, S3_READ_ACCESS_KEY_ID: 'write-id' })), 'S3_READ_ACCESS_KEY_ID')
   })
 })

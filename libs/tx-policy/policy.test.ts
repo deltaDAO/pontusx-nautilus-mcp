@@ -205,3 +205,11 @@ describe('escrow payees', () => {
     assertDenied(await run(ADDR.stranger), /not in escrowPayees/)
   })
 })
+
+describe('OP Sepolia defaults', () => {
+  it('recognises devEURAU as a payment token', () => {
+    const config = loadPolicy(11155420)
+    assert.ok(config.paymentTokens.includes('0xD35141583f374d401fee1BFdDc35910E1D33a588'))
+    compilePolicy(config)
+  })
+})

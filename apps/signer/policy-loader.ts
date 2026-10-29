@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { knownNetwork } from '../../libs/config/index.js'
 import { DEFAULT_FUNCTIONS, type TxPolicyConfig } from '../../libs/tx-policy/index.js'
 
 const require = createRequire(import.meta.url)
@@ -23,7 +24,9 @@ export function loadPolicy(chainId: number, policyFile?: string): TxPolicyConfig
     fixedRateExchanges: pick('FixedPrice', 'FixedPriceEnterprise'),
     dispensers: pick('Dispenser'),
     escrows: pick('Escrow', 'EnterpriseEscrow'),
-    paymentTokens: pick('Ocean'),
+    // OCEAN from the address book, plus the network's default payment token (devEURAU on
+    // OP Sepolia), so approvals to recognised spenders are possible in it.
+    paymentTokens: [...pick('Ocean'), ...(knownNetwork(chainId)?.paymentToken ? [knownNetwork(chainId)!.paymentToken!.address] : [])],
     escrowPayees: [],
     functions: DEFAULT_FUNCTIONS,
     maxNativeValuePerTx: '0',

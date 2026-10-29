@@ -228,7 +228,7 @@ services:
       KEYCLOAK_ISSUER: http://keycloak.localhost:8080/realms/nautilus
       SIGNER_AUDIENCE: nautilus-signer
       SIGNER_ALLOWED_CLIENTS: nautilus-signer-caller
-      CHAIN_ID: ${CHAIN_ID:?set CHAIN_ID in .env}
+      CHAIN_ID: ${CHAIN_ID:-11155420}
       RPC_URL_FILE: /run/secrets/rpc_url
       # local: a development key from .env (refused in production).
       # openbao: the key generated inside OpenBao by openbao-setup; then also set
@@ -239,9 +239,11 @@ services:
       BAO_AUTH: token
       BAO_TOKEN_FILE: /run/bao/token
       BAO_SECP_MOUNT: secp
+      POLICY_FILE: /etc/nautilus/policy.json
     volumes:
       - ./secrets/rpc_url:/run/secrets/rpc_url:ro
       - ./secrets/signer_local_private_key:/run/secrets/signer_local_private_key:ro
+      - ${SIGNER_POLICY_FILE:-./policy.dev.json}:/etc/nautilus/policy.json:ro
       - bao-signer-token:/run/bao:ro
     depends_on:
       openbao-setup: { condition: service_completed_successfully }
@@ -268,14 +270,27 @@ services:
       DATABASE_URL_FILE: /run/secrets/db_app_url
       AUDIT_DATABASE_URL_FILE: /run/secrets/db_audit_writer_url
       AUDIT_READER_DATABASE_URL_FILE: /run/secrets/db_audit_reader_url
-      CHAIN_ID: ${CHAIN_ID}
+      CHAIN_ID: ${CHAIN_ID:-11155420}
       RPC_URL_FILE: /run/secrets/rpc_url
       OCEAN_NODE_URL: ${OCEAN_NODE_URL:?set OCEAN_NODE_URL in .env}
       TRUSTED_NODES: ${TRUSTED_NODES:-}
       REMOTE_STORE: ${REMOTE_STORE:-ipfs}
       IPFS_UPLOAD_URL: ${IPFS_UPLOAD_URL:-}
+      IPFS_UPLOAD_AUTHORIZATION_FILE: /run/secrets/ipfs_upload_authorization
+      IPFS_GATEWAY_URL: ${IPFS_GATEWAY_URL:-}
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_NODE_ENDPOINT: ${S3_NODE_ENDPOINT:-}
+      S3_REGION: ${S3_REGION:-}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_PREFIX: ${S3_PREFIX:-ddo/}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-false}
+      S3_WRITE_ACCESS_KEY_ID: ${S3_WRITE_ACCESS_KEY_ID:-}
+      S3_WRITE_SECRET_ACCESS_KEY_FILE: /run/secrets/s3_write_secret_access_key
+      S3_READ_ACCESS_KEY_ID: ${S3_READ_ACCESS_KEY_ID:-}
+      S3_READ_SECRET_ACCESS_KEY_FILE: /run/secrets/s3_read_secret_access_key
       SIGNER_URL: http://signer:3001
-      WALTID_URL: http://waltid-proxy:8080
+      WALTID_URL: ${WALTID_URL:-http://waltid-proxy:8080}
+      WALTID_DID: ${WALTID_DID:-}
       WALTID_WALLET_ID: ${WALTID_WALLET_ID:-}
       TRUSTED_VERIFIERS: ${TRUSTED_VERIFIERS:-}
       GAIAX_TRUSTED_ISSUERS: ${GAIAX_TRUSTED_ISSUERS:-}
@@ -287,6 +302,7 @@ services:
       BAO_AUTH: token
       BAO_TOKEN_FILE: /run/bao/token
       BAO_KV_MOUNT: nautilus-secrets
+      PAYMENT_TOKEN: ${PAYMENT_TOKEN:-}
       MAX_PER_ORDER: ${MAX_PER_ORDER:-0}
       MAX_PER_USER_DAY: ${MAX_PER_USER_DAY:-0}
       MAX_PER_WALLET_DAY: ${MAX_PER_WALLET_DAY:-0}
@@ -294,6 +310,9 @@ services:
       - ./secrets/kc_gateway_client_secret:/run/secrets/kc_gateway_client_secret:ro
       - ./secrets/kc_signer_client_secret:/run/secrets/kc_signer_client_secret:ro
       - ./secrets/session_secret:/run/secrets/session_secret:ro
+      - ./secrets/ipfs_upload_authorization:/run/secrets/ipfs_upload_authorization:ro
+      - ./secrets/s3_write_secret_access_key:/run/secrets/s3_write_secret_access_key:ro
+      - ./secrets/s3_read_secret_access_key:/run/secrets/s3_read_secret_access_key:ro
       - ./secrets/db_app_url:/run/secrets/db_app_url:ro
       - ./secrets/db_audit_writer_url:/run/secrets/db_audit_writer_url:ro
       - ./secrets/db_audit_reader_url:/run/secrets/db_audit_reader_url:ro

@@ -1,0 +1,10 @@
+{
+  "maxTransactionsPerDay": 100,
+  "maxGasCostPerDay": "50000000000000000",
+  "maxNativeValuePerTx": "0",
+  "maxNativeValuePerDay": "0",
+  "maxTokenApprovalPerDay": {
+    "0xD35141583f374d401fee1BFdDc35910E1D33a588": "100000000"
+  },
+  "escrowPayees": []
+}

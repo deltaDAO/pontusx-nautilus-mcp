@@ -43,7 +43,7 @@ needs **human confirmation**, and is **audited** under the user's name. Reads ru
 
 | Tool | Kind | Use |
 | --- | --- | --- |
-| `whoami` | read | Who is signed in, their roles, the wallet address and limits. Start here. |
+| `whoami` | read | Who is signed in, their roles, the wallet address, network (default OP Sepolia), payment token (default devEURAU) and limits. Start here. |
 | `get_job` | read | Status and result of a queued job. |
 | `audit_query` | read (admin) | The audit trail (who did what, tx hashes). |
 | `request_secret` | secret | Ask the human for a secret on a secure page; returns a URL now and a `secretRef`. |
@@ -74,8 +74,9 @@ role is needed instead of trying alternatives.
 1. `whoami` (confirm the user may publish).
 2. `nextcloud_browse` to locate the file in the publish folder. If it is not there, ask the
    user to put it there.
-3. Agree title, description, license, price (free or amount + token), access type
-   (download or compute) and, for Gaia-X-gated assets, the consumer allow list.
+3. Agree title, description, license, price (free, or an amount; the payment token is
+   devEURAU on OP Sepolia unless `whoami` shows another), access type (download or compute)
+   and, for Gaia-X-gated assets, the consumer allow list.
 4. `publish_asset` → give the user the confirmation URL.
 5. `get_job` until done → report the DID.
 
@@ -120,5 +121,9 @@ role is needed instead of trying alternatives.
   and stop; limits reset daily or are changed by an admin.
 - **Job rejected or expired**: the user declined or did not confirm in time; ask before
   starting again.
+- **DDO store check failed** (IPFS or S3, before anything was minted): nothing was spent;
+  an admin fixes the store (`doctor` shows the `DDO store` row). Do not retry in a loop.
+- **Published but not found in search**: the node could not fetch the DDO from the store yet;
+  wait a few minutes, then tell the user to ask an admin to check the node's indexing state.
 - **Secret refused for an origin**: the URL's origin is not in the secret's allowed list;
   ask the user to create a new secret with the right origin via `request_secret`.

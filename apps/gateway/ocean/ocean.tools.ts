@@ -410,7 +410,7 @@ export class OceanTools {
       name: 'publish_asset',
       title: 'Publish an Ocean asset',
       description:
-        'Publishes a dataset from the Nextcloud publish folder ({nextcloudPath}) or a URL ({url, headers: {Name: {secretRef}}}) as an Ocean asset with an access or compute service. Only the listed addresses may consume it. A human confirms the file, hash, price, node and allow list in the browser before anything is signed.',
+        'Publishes a dataset from the Nextcloud publish folder ({nextcloudPath}) or a URL ({url, headers: {Name: {secretRef}}}) as an Ocean asset with an access or compute service on the configured network (default OP Sepolia). Pricing is free, or a fixed price in the payment token (default devEURAU; see whoami). Only the listed addresses may consume it. A human confirms the file, hash, price, node and allow list in the browser before anything is signed.',
       role: 'ocean:publish',
       annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true },
       input: publishInputSchema,

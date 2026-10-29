@@ -14,6 +14,7 @@ import { OpenBaoClient } from '../../libs/openbao/index.js'
 import { guardOutput, SecretRegistry } from '../../libs/secrets/index.js'
 import { NEXTCLOUD, type NextcloudService, ROLES, WALTID, type WaltIdService } from './contracts.js'
 import { type AuditPayloadColumns, auditPayload } from './core/audit.recorder.js'
+import { createRemoteStore, describeRemoteStore, remoteStoreSecrets } from './ocean/remote-store.js'
 
 const USAGE = `nautilus-mcp <command>
 
@@ -232,8 +233,7 @@ async function doctor(): Promise<boolean> {
     config.SESSION_SECRET,
     config.NEXTCLOUD_APP_PASSWORD,
     config.BAO_TOKEN,
-    config.S3_WRITE_SECRET_ACCESS_KEY,
-    config.S3_READ_SECRET_ACCESS_KEY
+    ...remoteStoreSecrets(config)
   ])
     registry.register(secret)
 
@@ -306,6 +306,13 @@ async function doctor(): Promise<boolean> {
     } finally {
       provider.destroy()
     }
+  })
+
+  // The same check nautilus runs before a publish mints anything: probe upload, read-back, key scopes.
+  await run(`DDO store (${config.REMOTE_STORE})`, async () => {
+    const store = createRemoteStore(config, registry)
+    await store.check?.()
+    return describeRemoteStore(config)
   })
 
   // The integrations' own health checks, inside a full application context (no HTTP server, no worker).

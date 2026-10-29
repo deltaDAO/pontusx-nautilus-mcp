@@ -37,10 +37,11 @@ export const httpsUrl = (allowHttp: boolean) =>
 export function withFileSecrets(env: NodeJS.ProcessEnv): Record<string, string> {
   const out: Record<string, string> = {}
   for (const [key, value] of Object.entries(env)) {
-    if (value === undefined) continue
+    // An empty variable counts as unset, so compose `${VAR:-}` lines can be left blank.
+    if (value === undefined || value === '') continue
     if (key.endsWith('_FILE')) {
       const target = key.slice(0, -'_FILE'.length)
-      if (env[target] === undefined) out[target] = readFileSync(value, 'utf8').trim()
+      if (!env[target]) out[target] = readFileSync(value, 'utf8').trim()
       continue
     }
     out[key] = value

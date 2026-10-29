@@ -183,17 +183,23 @@
               "type": "string",
               "enum": [
                 "",
-                "s3",
-                "ipfs"
+                "ipfs",
+                "s3"
               ]
             },
             "S3_ENDPOINT": {
+              "type": "string"
+            },
+            "S3_NODE_ENDPOINT": {
               "type": "string"
             },
             "S3_REGION": {
               "type": "string"
             },
             "S3_BUCKET": {
+              "type": "string"
+            },
+            "S3_PREFIX": {
               "type": "string"
             },
             "S3_FORCE_PATH_STYLE": {
@@ -208,6 +214,28 @@
             },
             "IPFS_UPLOAD_URL": {
               "type": "string"
+            },
+            "IPFS_GATEWAY_URL": {
+              "type": "string",
+              "pattern": "^$|^https?://"
+            },
+            "IPFS_PROBE": {
+              "type": "string",
+              "enum": [
+                "",
+                "upload",
+                "none"
+              ]
+            },
+            "IPFS_VERIFY": {
+              "type": "string",
+              "enum": [
+                "",
+                "true",
+                "false",
+                "1",
+                "0"
+              ]
             },
             "SIGNER_URL": {
               "type": "string",
@@ -318,6 +346,7 @@
               "AUDIT_DATABASE_URL",
               "AUDIT_READER_DATABASE_URL",
               "NEXTCLOUD_APP_PASSWORD",
+              "IPFS_UPLOAD_AUTHORIZATION",
               "S3_WRITE_ACCESS_KEY_ID",
               "S3_WRITE_SECRET_ACCESS_KEY",
               "S3_READ_ACCESS_KEY_ID",
@@ -364,6 +393,7 @@
                     "AUDIT_DATABASE_URL",
                     "AUDIT_READER_DATABASE_URL",
                     "NEXTCLOUD_APP_PASSWORD",
+                    "IPFS_UPLOAD_AUTHORIZATION",
                     "S3_WRITE_ACCESS_KEY_ID",
                     "S3_WRITE_SECRET_ACCESS_KEY",
                     "S3_READ_ACCESS_KEY_ID",

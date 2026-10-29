@@ -46,12 +46,27 @@ gateway:
     OCEAN_NODE_URL: ""
     # Comma separated; defaults to OCEAN_NODE_URL. Only org-run nodes (they can decrypt).
     TRUSTED_NODES: ""
-    REMOTE_STORE: s3
+    # DDO store: every publish stores the signed, node-encrypted DDO envelope here and the
+    # ocean-node fetches it from here to index the asset (the node must reach it).
+    # ipfs (default) or s3 (the customer's own S3-compatible bucket).
+    REMOTE_STORE: ipfs
+    # Kubo .../api/v0/add, or a pinning service (Pinata: .../pinning/pinFileToIPFS).
+    # Upload auth header: secrets.IPFS_UPLOAD_AUTHORIZATION.
+    IPFS_UPLOAD_URL: ""
+    # <url>/ipfs/<cid> read-back before the metadata transaction; use the node's own
+    # IPFS_GATEWAY. Required unless IPFS_UPLOAD_URL is Kubo .../api/v0/add.
+    IPFS_GATEWAY_URL: ""
+    IPFS_PROBE: upload
+    IPFS_VERIFY: "true"
+    # REMOTE_STORE=s3: write key stays in the cluster, the read-only key goes into every
+    # on-chain DDO pointer (node-encrypted). Keys: secrets.S3_*.
     S3_ENDPOINT: ""
+    # What the ocean-node is told, if it reaches the bucket differently.
+    S3_NODE_ENDPOINT: ""
     S3_REGION: ""
     S3_BUCKET: ""
+    S3_PREFIX: ddo/
     S3_FORCE_PATH_STYLE: "false"
-    IPFS_UPLOAD_URL: ""
     # Defaults to the in-cluster signer Service (https, mTLS).
     SIGNER_URL: ""
     # The walt.id wallet that holds the organisation's Gaia-X credentials. Default model:
@@ -98,6 +113,8 @@ gateway:
     # postgres://audit_reader:...  (optional; enables audit_query)
     AUDIT_READER_DATABASE_URL: { name: "", key: "" }
     NEXTCLOUD_APP_PASSWORD: { name: "", key: "" }
+    # "Bearer <jwt>" for a pinning service (REMOTE_STORE=ipfs, optional)
+    IPFS_UPLOAD_AUTHORIZATION: { name: "", key: "" }
     S3_WRITE_ACCESS_KEY_ID: { name: "", key: "" }
     S3_WRITE_SECRET_ACCESS_KEY: { name: "", key: "" }
     S3_READ_ACCESS_KEY_ID: { name: "", key: "" }
@@ -310,8 +327,9 @@ networkPolicy:
     namespaceSelector:
       matchLabels: { kubernetes.io/metadata.name: ingress-nginx }
     podSelector: {}
-  # Internet egress of the gateway (Keycloak, Nextcloud, ocean-node, RPC, S3, GXDCH,
-  # verifiers). In-cluster and private ranges are excluded, so in-cluster services
+  # Internet egress of the gateway (Keycloak, Nextcloud, ocean-node, RPC, the DDO store
+  # (IPFS upload/gateway or S3), GXDCH, verifiers). A DDO store or Nextcloud on a private
+  # range or in-cluster needs an entry in extraGatewayEgress. In-cluster and private ranges are excluded, so in-cluster services
   # (OpenBao, walt.id, the signer, Postgres) are reachable only through the explicit rules.
   # If walt.id is hosted outside the cluster, add its address to `except` so the gateway
   # can reach it only through the proxy.

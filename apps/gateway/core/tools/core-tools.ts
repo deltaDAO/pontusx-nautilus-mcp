@@ -1,6 +1,7 @@
 import { Inject, Injectable, type OnModuleInit } from '@nestjs/common'
 import { and, desc, eq, getTableColumns, gte, lt, lte, type SQL, sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { knownNetwork } from '../../../../libs/config/index.js'
 import { auditEvents } from '../../../../libs/db/index.js'
 import {
   AUDIT_READER_DB,
@@ -50,11 +51,22 @@ export class CoreTools implements OnModuleInit {
     @Inject(Peers) private readonly peers: Peers
   ) {}
 
+  /** The token paid assets are priced and capped in; free assets need none. */
+  private paymentTokenInfo() {
+    const address = this.config.PAYMENT_TOKEN
+    if (!address) return { configured: false, note: 'only free assets can be bought' }
+    const known = knownNetwork(this.config.CHAIN_ID)?.paymentToken
+    return known && known.address.toLowerCase() === address.toLowerCase()
+      ? { configured: true, address, symbol: known.symbol, decimals: known.decimals }
+      : { configured: true, address }
+  }
+
   onModuleInit(): void {
     this.tools.register({
       name: 'whoami',
       title: 'Who am I',
-      description: 'Shows the signed-in user, the client and the gateway roles this session acts with.',
+      description:
+        'Shows the signed-in user, the client and the gateway roles this session acts with, plus the network (default OP Sepolia) and the payment token paid assets are priced in (default devEURAU).',
       role: 'ocean:read',
       annotations: { readOnlyHint: true, openWorldHint: false },
       input: z.object({}).strict(),
@@ -65,7 +77,9 @@ export class CoreTools implements OnModuleInit {
           username: principal.username,
           clientId: principal.clientId,
           roles: principal.roles,
-          gateway: this.config.PUBLIC_URL
+          gateway: this.config.PUBLIC_URL,
+          network: { chainId: this.config.CHAIN_ID, name: knownNetwork(this.config.CHAIN_ID)?.name ?? `chain ${this.config.CHAIN_ID}` },
+          paymentToken: this.paymentTokenInfo()
         }
       })
     })

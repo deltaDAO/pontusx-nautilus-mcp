@@ -161,6 +161,7 @@ Agent host ──OAuth 2.1 (customer Keycloak)──▶ gateway (NestJS 12, MCP 
    │                                            │    worker ─ WaltIdHttpWallet ─▶ walt.id route-allowlist proxy ─▶ walt.id
    │                                            ├─ secrets ─▶ OpenBao KV v2 (separate mount) | env
    │                                            ├─ Nextcloud (service account, publish group folder)
+   │                                            ├─ DDO store: IPFS (default) | customer S3 ◀── ocean-node indexer fetches
    │                                            └─ audit_events (INSERT-only role, hash chain)
 ```
 
@@ -187,6 +188,12 @@ Agent host ──OAuth 2.1 (customer Keycloak)──▶ gateway (NestJS 12, MCP 
   - It unseals through a cloud KMS, or with Shamir key shares held offline.
 - **walt.id route-allowlist proxy** lets through only login, listing credential
   metadata, matching, presenting, credential import and logout.
+- **DDO store** (§3.8): IPFS by default (a Kubo node or a pinning service), or the
+  customer's own S3-compatible bucket. It holds the node-encrypted DDO envelopes the
+  ocean-node indexes.
+- **Default network**: OP Sepolia (chain id 11155420), with devEURAU
+  (`0xD35141583f374d401fee1BFdDc35910E1D33a588`, 6 decimals) as the default payment token for
+  paid assets. Other chains need `CHAIN_ID` and `RPC_URL`.
 
 ### 3.1a Who runs what (hosted walt.id)
 
@@ -326,6 +333,50 @@ is written to the OpenBao audit log (and can go to WORM storage or a SIEM).
 
 ---
 
+### 3.8 DDO storage
+
+This was missing from the first version of this design, although every publish needs it.
+In nautilus v2:
+1. The worker signs the DDO as a credential (EIP-191, through the signer's DDO-credential
+   message template).
+2. The ocean-node encrypts it (ECIES) into an envelope.
+3. The envelope goes to the **remote store**.
+4. On chain, `setMetaData` (flag `0x02`) records only a node-encrypted pointer to the
+   envelope and its sha256.
+5. The ocean-node indexer decrypts the pointer and fetches the envelope from the store. If it
+   cannot, the asset never appears in search.
+
+| | IPFS (default) | Customer S3 (alternative) |
+| --- | --- | --- |
+| Store | Kubo `/api/v0/add` or a pinning service (Pinata `pinFileToIPFS`) | The customer's bucket (AWS S3, MinIO, Exoscale SOS, Ceph) |
+| Node read path | Its own `IPFS_GATEWAY`, 30 s timeout | The read-only key in the decrypted pointer |
+| Pre-mint check (nautilus `check()`, also `doctor`) | Probe upload | Write probe, read with the read key, and confirm the read key can neither write nor delete |
+| Read-back before the metadata transaction | `IPFS_GATEWAY_URL/ipfs/<cid>`, or Kubo `cat` | Always, with the read key |
+| Secrets | Upload `Authorization` header (`IPFS_UPLOAD_AUTHORIZATION`, output-guarded) | Write key (gateway only) and read key (on chain, node-encrypted) |
+| Removal | Unpin only; copies may persist | Delete the object |
+
+Decision: IPFS by default, because it needs nothing from the customer beyond an upload
+endpoint, and the customer's own S3 as the alternative when it wants the envelopes in its own
+infrastructure. Both are selected by `REMOTE_STORE` and are checked by `doctor` with the same
+probe nautilus runs before the first transaction of a publish, so a broken store fails before
+an NFT is minted.
+
+Risks:
+- **Long-lived ciphertext.** IPFS envelopes are public and effectively permanent. Whoever
+  holds the node's key can decrypt every past DDO, including its file objects: the
+  Nextcloud share URL and its Basic-auth password (threat 9). Mitigations: org-run nodes only,
+  short share expiry (`NEXTCLOUD_SHARE_DAYS`), and revoking shares when an asset is retired.
+- **Reachability.** Public gateways increasingly refuse server-side fetches, so
+  `IPFS_GATEWAY_URL` should be the node's own `IPFS_GATEWAY`; the read-back then also proves
+  the node can fetch the CID. A store inside the customer's network needs gateway egress and
+  must be reachable from the node.
+- **S3 read key on chain.** It is written into every pointer, node-encrypted, forever. It must
+  be `s3:GetObject`-only on the prefix (the config refuses a shared read/write key, and
+  `check()` refuses a writable read key). Rotating it breaks re-indexing of existing assets
+  until they are edited.
+- **Upload credential.** The IPFS `Authorization` value and the S3 write secret are registered
+  with the output guard, like every other secret, and never reach a tool result.
+
 ## 4. Threat model (STRIDE + OWASP LLM / MCP)
 
 Assets:
@@ -361,7 +412,8 @@ Actors:
 | 7 | walt.id session abused to export the did:web key or the raw VCs | T3 → A2/A3 | Route-allowlist proxy **on the vendor side** in front of the hosted wallet; client-side `sign()` block; patch to consume each `Web3.kt` nonce once | A vendor-side misconfiguration of the proxy exposes the identity of every hosted organisation |
 | 7a | Vendor-hosted wallet compromised | vendor → A2/A3 | Tenant isolation per organisation address; vendor-side audit; Gaia-X credentials can be revoked and re-issued | The vendor can present the organisation's credentials; it cannot move funds |
 | 8 | Gaia-X credentials harvested by a rogue verifier | T6 → A2 | Allowlist of verifiers and nodes before presenting; audit; holder-bound credentials requested from issuers | Gaia-X `vc+jwt` cannot be holder-bound today |
-| 9 | Node operator decrypts share passwords | T6 → A4/A5 | Publish only to org-run nodes; share expiry and rotation; revoke deletes the share | Ciphertext on chain is permanent; a node key leak exposes old passwords |
+| 9 | Node operator decrypts share passwords | T6 → A4/A5 | Publish only to org-run nodes; share expiry and rotation; revoke deletes the share | Ciphertext on chain and in the DDO store (IPFS: public and permanent) stays; a node key leak exposes old passwords |
+| 9a | DDO store unreachable, altered or abused | T5/T6 → availability, A4 | Pre-mint `check()` and read-back with hash check before `setMetaData` (§3.8); separate read-only S3 key; upload credential output-guarded | An IPFS pin or bucket that is removed later makes assets fail to re-index |
 | 10 | Data swapped after purchase | T2 → A5 | sha256 in the DDO; the publish folder is writable only by the service account and publishers | – |
 | 11 | Audit tampering | T2/T3 → A6 | INSERT-only role, hash chain, anchor in the Bao audit log, SIEM export | A DB superuser can still rewrite rows; the anchor detects it |
 | 12 | Key extraction from OpenBao memory | T7 → A1 | KMS auto-unseal, dedicated or confidential VM, mlock, encrypted disk, audit devices, **hot-wallet balance kept small** | **Without an HSM, root on an unsealed host can extract the key** |

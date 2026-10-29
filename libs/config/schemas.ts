@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { bool, csv, csvList, httpsUrl } from './env.js'
+import { DEFAULT_NETWORK, knownNetwork } from './networks.js'
 
 const allowHttp = process.env.ALLOW_INSECURE_HTTP === 'true'
 const url = httpsUrl(allowHttp)
@@ -40,22 +41,46 @@ export const gatewayConfigSchema = z
     AUDIT_READER_DATABASE_URL: z.string().startsWith('postgres').optional(),
 
     // Chain and Ocean
-    CHAIN_ID: z.coerce.number().int().positive(),
-    RPC_URL: url,
+    /** Default: OP Sepolia (11155420). */
+    CHAIN_ID: z.coerce.number().int().positive().default(DEFAULT_NETWORK.chainId),
+    /** Default: the public RPC of a known network (OP Sepolia: https://sepolia.optimism.io). */
+    RPC_URL: url.optional(),
     VERIFICATION_RPC_URL: url.optional(),
     OCEAN_NODE_URL: url,
     /** Nodes the gateway may publish to and present credentials for. Defaults to OCEAN_NODE_URL. */
     TRUSTED_NODES: csv,
-    REMOTE_STORE: z.enum(['s3', 'ipfs']).default('s3'),
+    /**
+     * Where the signed, node-encrypted DDO envelope is stored. The ocean-node fetches it from
+     * there to index the asset, so the node must reach it. `ipfs` (default) or the customer's
+     * own S3-compatible bucket (`s3`: AWS S3, MinIO, Exoscale SOS, Ceph, ...).
+     */
+    REMOTE_STORE: z.enum(['ipfs', 's3']).default('ipfs'),
+    // IPFS: a Kubo node (`.../api/v0/add`) or a pinning service (Pinata `pinFileToIPFS`).
+    IPFS_UPLOAD_URL: z.string().optional(),
+    /** Secret. Full `Authorization` header value for the upload, e.g. `Bearer <jwt>`. */
+    IPFS_UPLOAD_AUTHORIZATION: z.string().optional(),
+    /** Gateway that reads `<url>/ipfs/<cid>` back before the metadata transaction; ideally the node's own IPFS_GATEWAY. */
+    IPFS_GATEWAY_URL: z.string().optional(),
+    /** `upload` stores a fixed few-byte probe before anything is minted; `none` skips it. */
+    IPFS_PROBE: z.enum(['upload', 'none']).default('upload'),
+    /** `false` publishes without reading the envelope back. Only for uploaders with no gateway. */
+    IPFS_VERIFY: z
+      .enum(['true', 'false', '1', '0', ''])
+      .default('true')
+      .transform((value) => value !== 'false' && value !== '0'),
+    // S3: the customer's own bucket. The read key goes into the on-chain pointer (node-encrypted), forever.
     S3_ENDPOINT: z.string().optional(),
+    /** Endpoint the ocean-node uses, when it reaches the bucket differently. Defaults to S3_ENDPOINT. */
+    S3_NODE_ENDPOINT: z.string().optional(),
     S3_REGION: z.string().optional(),
     S3_BUCKET: z.string().optional(),
+    S3_PREFIX: z.string().default('ddo/'),
     S3_FORCE_PATH_STYLE: bool,
+    S3_NODE_FORCE_PATH_STYLE: bool,
     S3_WRITE_ACCESS_KEY_ID: z.string().optional(),
     S3_WRITE_SECRET_ACCESS_KEY: z.string().optional(),
     S3_READ_ACCESS_KEY_ID: z.string().optional(),
     S3_READ_SECRET_ACCESS_KEY: z.string().optional(),
-    IPFS_UPLOAD_URL: z.string().optional(),
 
     // Signer (separate pod)
     SIGNER_URL: url,
@@ -91,6 +116,7 @@ export const gatewayConfigSchema = z
     BAO_CA_CERT: z.string().optional(),
 
     // Spend limits (in units of the payment token)
+    /** Default on OP Sepolia: devEURAU. Without one, only free assets can be bought. */
     PAYMENT_TOKEN: address.optional(),
     MAX_PER_ORDER: decimal.default('0'),
     MAX_PER_USER_DAY: decimal.default('0'),
@@ -118,8 +144,22 @@ export const gatewayConfigSchema = z
       ] as const)
         if (!config[key]) ctx.addIssue({ code: 'custom', path: [key], message: 'required when REMOTE_STORE=s3' })
     }
-    if (config.REMOTE_STORE === 'ipfs' && !config.IPFS_UPLOAD_URL)
-      ctx.addIssue({ code: 'custom', path: ['IPFS_UPLOAD_URL'], message: 'required when REMOTE_STORE=ipfs' })
+    if (config.REMOTE_STORE === 's3' && config.S3_READ_ACCESS_KEY_ID && config.S3_READ_ACCESS_KEY_ID === config.S3_WRITE_ACCESS_KEY_ID)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['S3_READ_ACCESS_KEY_ID'],
+        message: 'must be a separate read-only key: it is written into every on-chain DDO pointer'
+      })
+    if (config.REMOTE_STORE === 'ipfs') {
+      if (!config.IPFS_UPLOAD_URL)
+        ctx.addIssue({ code: 'custom', path: ['IPFS_UPLOAD_URL'], message: 'required when REMOTE_STORE=ipfs' })
+      else if (config.IPFS_VERIFY && !config.IPFS_GATEWAY_URL && !isKuboAdd(config.IPFS_UPLOAD_URL))
+        ctx.addIssue({
+          code: 'custom',
+          path: ['IPFS_GATEWAY_URL'],
+          message: 'required unless IPFS_UPLOAD_URL is a Kubo .../api/v0/add endpoint (or IPFS_VERIFY=false)'
+        })
+    }
     if (config.SECRETS_BACKEND === 'openbao' && !config.BAO_ADDR)
       ctx.addIssue({ code: 'custom', path: ['BAO_ADDR'], message: 'required when SECRETS_BACKEND=openbao' })
     if (config.BAO_AUTH === 'token' && config.SECRETS_BACKEND === 'openbao' && !config.BAO_TOKEN)
@@ -139,10 +179,20 @@ export const gatewayConfigSchema = z
         ctx.addIssue({ code: 'custom', path: ['SIGNER_TLS_CERT'], message: 'mTLS to the signer is required in production' })
     }
   })
-  .transform((config) => ({
-    ...config,
-    TRUSTED_NODES: config.TRUSTED_NODES.length ? config.TRUSTED_NODES : [config.OCEAN_NODE_URL]
-  }))
+  .transform((config, ctx) => {
+    const network = knownNetwork(config.CHAIN_ID)
+    const rpcUrl = config.RPC_URL ?? network?.rpcUrl
+    if (!rpcUrl) {
+      ctx.addIssue({ code: 'custom', path: ['RPC_URL'], message: `required for chain ${config.CHAIN_ID}` })
+      return z.NEVER
+    }
+    return {
+      ...config,
+      RPC_URL: rpcUrl,
+      PAYMENT_TOKEN: config.PAYMENT_TOKEN ?? network?.paymentToken?.address,
+      TRUSTED_NODES: config.TRUSTED_NODES.length ? config.TRUSTED_NODES : [config.OCEAN_NODE_URL]
+    }
+  })
 
 export type GatewayConfig = z.output<typeof gatewayConfigSchema>
 
@@ -157,8 +207,10 @@ export const signerConfigSchema = z
     SIGNER_AUDIENCE: z.string().default('nautilus-signer'),
     /** Keycloak client ids allowed to call the signer (matched against `azp`). */
     SIGNER_ALLOWED_CLIENTS: csvList('nautilus-signer-caller'),
-    CHAIN_ID: z.coerce.number().int().positive(),
-    RPC_URL: url,
+    /** Default: OP Sepolia (11155420). */
+    CHAIN_ID: z.coerce.number().int().positive().default(DEFAULT_NETWORK.chainId),
+    /** Default: the public RPC of a known network. */
+    RPC_URL: url.optional(),
     KEY_BACKEND: z.enum(['openbao', 'local']).default('openbao'),
     BAO_ADDR: url.optional(),
     BAO_AUTH: z.enum(['kubernetes', 'token']).default('kubernetes'),
@@ -191,5 +243,22 @@ export const signerConfigSchema = z
     if (config.NODE_ENV === 'production' && (!config.TLS_CERT || !config.TLS_KEY || !config.TLS_CLIENT_CA))
       ctx.addIssue({ code: 'custom', path: ['TLS_CLIENT_CA'], message: 'mTLS is required in production' })
   })
+  .transform((config, ctx) => {
+    const rpcUrl = config.RPC_URL ?? knownNetwork(config.CHAIN_ID)?.rpcUrl
+    if (!rpcUrl) {
+      ctx.addIssue({ code: 'custom', path: ['RPC_URL'], message: `required for chain ${config.CHAIN_ID}` })
+      return z.NEVER
+    }
+    return { ...config, RPC_URL: rpcUrl }
+  })
 
 export type SignerConfig = z.output<typeof signerConfigSchema>
+
+/** A Kubo RPC upload endpoint, which nautilus can read back from without a gateway. */
+export function isKuboAdd(uploadUrl: string): boolean {
+  try {
+    return new URL(uploadUrl).pathname.replace(/\/+$/, '').endsWith('/api/v0/add')
+  } catch {
+    return false
+  }
+}

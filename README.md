@@ -14,6 +14,12 @@ behalf of the people in an organisation, with:
 - **Nextcloud** as the data source and delivery inbox, and **Gaia-X** participant
   credentials presented from walt.id only to allowlisted verifiers.
 
+Defaults: **OP Sepolia** (chain id 11155420, RPC `https://sepolia.optimism.io`) is the default
+network, and paid operations default to **devEURAU**
+(`0xD35141583f374d401fee1BFdDc35910E1D33a588`, 6 decimals) as the payment token. Free assets
+need no payment token. Signed DDOs are stored on **IPFS** by default, or in the customer's own
+**S3** bucket ([DDO storage](#ddo-storage-ipfs-or-your-own-s3)).
+
 The full design, threat model and security gates are in the design doc
 [`docs/agent-architecture.md`](docs/agent-architecture.md).
 
@@ -129,6 +135,36 @@ claude mcp add --transport http nautilus http://localhost:3000/mcp
 
 and give it the skill in [`skill/SKILL.md`](skill/SKILL.md).
 
+### Testing on OP Sepolia with an existing funded key
+
+Use this when you already have a funded OP Sepolia key whose address already has a walt.id
+wallet and Gaia-X credentials bound to it. The OpenBao plugin has no import (on purpose), so
+an existing key is used with the signer's **local** key backend, which is for development
+only.
+
+1. Edit `deploy/compose/.env` yourself; never paste the key into an agent chat:
+   - `SIGNER_LOCAL_PRIVATE_KEY`: the funded key. Keep `SIGNER_KEY_BACKEND` unset (`local`).
+   - `CHAIN_ID=11155420` and `RPC_URL=https://sepolia.optimism.io` (the defaults), or your
+     own OP Sepolia RPC.
+   - `OCEAN_NODE_URL` (and `TRUSTED_NODES`): an ocean-node that indexes OP Sepolia.
+   - `WALTID_URL` and `WALTID_DID`: your hosted walt.id wallet and the organisation's DID;
+     `TRUSTED_VERIFIERS` and `GAIAX_TRUSTED_ISSUERS` for the Gaia-X presentation.
+   - The [DDO store](#ddo-storage-ipfs-or-your-own-s3): with IPFS, `IPFS_UPLOAD_URL`,
+     `IPFS_UPLOAD_AUTHORIZATION` and `IPFS_GATEWAY_URL` (the node's own `IPFS_GATEWAY`), or the
+     `S3_*` keys with `REMOTE_STORE=s3`.
+   - `PAYMENT_TOKEN` empty means devEURAU. Set `MAX_PER_ORDER`, `MAX_PER_USER_DAY` and
+     `MAX_PER_WALLET_DAY` in devEURAU (the example allows 5, 20 and 50).
+2. The signer's own caps are in [`deploy/compose/policy.dev.json`](deploy/compose/policy.dev.json)
+   (`SIGNER_POLICY_FILE`): up to 100 transactions per day, no native value, and approvals of
+   up to 100 devEURAU per day. Paid compute pays through escrow; add the payee addresses of the
+   compute environments you use to `escrowPayees`, otherwise the signer refuses the escrow
+   transactions.
+3. `./init-secrets.sh && docker compose up -d --build`, then
+   `docker compose run --rm gateway dist/apps/gateway/cli.js doctor`. `DDO store` must be
+   green before a publish (it runs the same probe nautilus runs before minting).
+4. Run `whoami` from the agent: it shows the network (OP Sepolia) and the payment token
+   (devEURAU).
+
 ## Kubernetes install (against an existing Keycloak)
 
 Prerequisites: Kubernetes ≥ 1.27 with a NetworkPolicy-enforcing CNI, cert-manager (or your
@@ -179,6 +215,7 @@ Secrets); the chart only references them and mounts them as files:
 | `postgres://nautilus_app:...`, `postgres://audit_writer:...`, `postgres://audit_reader:...` (`sslmode=verify-full`) | `gateway.secrets.DATABASE_URL`, `AUDIT_DATABASE_URL`, `AUDIT_READER_DATABASE_URL` |
 | schema owner URL | `migrations.databaseUrlSecret` |
 | Nextcloud app password of `ocean-publisher` | `gateway.secrets.NEXTCLOUD_APP_PASSWORD` |
+| IPFS upload `Authorization` value, e.g. `Bearer <jwt>` (if the uploader needs one) | `gateway.secrets.IPFS_UPLOAD_AUTHORIZATION` |
 | S3 write/read keys (if `REMOTE_STORE=s3`) | `gateway.secrets.S3_*` |
 | RPC URL with API key | `gateway.secrets.RPC_URL`, `signer.secrets.RPC_URL` |
 
@@ -200,10 +237,43 @@ without an image digest or without TLS, and `values.schema.json` rejects secret 
 **5. Verify.**
 
 ```sh
-helm test nautilus-mcp -n nautilus-mcp --logs   # cli.js doctor: OIDC, audience, Nextcloud, OpenBao, walt.id, node, RPC, balance
+helm test nautilus-mcp -n nautilus-mcp --logs   # cli.js doctor: OIDC, audience, Nextcloud, OpenBao, walt.id, DDO store, node, RPC, balance
 ```
 
 Then connect an agent host to `https://mcp.example.com/mcp` and sign in as a test user.
+
+## DDO storage (IPFS or your own S3)
+
+Every publish needs a place for the DDO. In nautilus v2 the gateway signs the DDO as a
+credential (through the signer), has the ocean-node encrypt it into an envelope, and stores
+that envelope in a **remote store**. On chain, `setMetaData` records only a node-encrypted
+pointer to it and its sha256. The ocean-node's indexer later fetches the envelope from the
+store; an asset whose envelope the node cannot fetch never appears in search.
+
+| | IPFS (default, `REMOTE_STORE=ipfs`) | Customer S3 (`REMOTE_STORE=s3`) |
+| --- | --- | --- |
+| Where | A Kubo node (`.../api/v0/add`) or a pinning service (Pinata `.../pinning/pinFileToIPFS`) | The customer's own bucket: AWS S3, MinIO, Exoscale SOS, Ceph ... |
+| Secrets | `IPFS_UPLOAD_AUTHORIZATION` (optional) | A write key (stays in the gateway) and a separate **read-only** key |
+| How the node reads it | Through its own `IPFS_GATEWAY`, 30 s timeout | With the read key from the decrypted pointer |
+| Checked before minting | `IPFS_PROBE=upload` stores a fixed few-byte probe | Probe written with the write key, read with the read key; the read key must not be able to write or delete |
+| Read back before the metadata transaction | `<IPFS_GATEWAY_URL>/ipfs/<cid>` (required unless the upload URL is Kubo, or `IPFS_VERIFY=false`) | Always, with the read key |
+| Removal | Unpin; IPFS has no delete, so copies may live on | Delete the object |
+
+Things to know before choosing:
+- **What is stored is ciphertext, but it lives a long time.** On IPFS the envelope is public
+  and effectively permanent. Anyone who holds the node's key can decrypt every past DDO,
+  including its file objects (the Nextcloud share URL and its Basic-auth password), so keep
+  share expiry (`NEXTCLOUD_SHARE_DAYS`) short and revoke shares you no longer need.
+- **The node must reach the store.** Set `IPFS_GATEWAY_URL` to the ocean-node's own
+  `IPFS_GATEWAY`, so the read-back also proves the node can fetch the CID. Public gateways
+  (`ipfs.io`, `dweb.link`) increasingly refuse server-side fetches. A bucket or Kubo node
+  inside the customer's network needs an egress rule for the gateway
+  (`networkPolicy.extraGatewayEgress`) and must be reachable from the node.
+- **S3 read key is written on chain, forever** (node-encrypted). Scope it to `s3:GetObject`
+  on the prefix. The gateway refuses the same key for read and write. Rotating or deleting the
+  read key breaks re-indexing of every asset that points at it; only an edit writes a new
+  pointer.
+- **`doctor` runs the store check** (`DDO store` row) that nautilus runs before each publish.
 
 ## Configuration reference
 
@@ -229,21 +299,28 @@ keys go under `config` / `gateway.config` / `signer.config` and secrets under
 | `DATABASE_URL` | gateway | postgres URL | **required** | yes |  |
 | `AUDIT_DATABASE_URL` | gateway | postgres URL | **required** | yes | Connection of the INSERT-only `audit_writer` role. |
 | `AUDIT_READER_DATABASE_URL` | gateway | postgres URL |  | yes | Connection of the read-only `audit_reader` role; enables audit_query. |
-| `CHAIN_ID` | both | integer | **required** |  |  |
-| `RPC_URL` | both | https URL | **required** | optional | Use the secret form (`RPC_URL_FILE`) when the URL contains an API key. |
+| `CHAIN_ID` | both | integer | `11155420` (OP Sepolia) |  |  |
+| `RPC_URL` | both | https URL | `https://sepolia.optimism.io` on OP Sepolia | optional | Required for other chains. Use the secret form (`RPC_URL_FILE`) when the URL contains an API key. |
 | `VERIFICATION_RPC_URL` | gateway | https URL |  | optional |  |
 | `OCEAN_NODE_URL` | gateway | https URL | **required** |  |  |
 | `TRUSTED_NODES` | gateway | comma list | `(empty)` |  | Nodes the gateway may publish to and present credentials for. Defaults to OCEAN_NODE_URL. |
-| `REMOTE_STORE` | gateway | s3 \| ipfs | `s3` |  |  |
+| `REMOTE_STORE` | gateway | ipfs \| s3 | `ipfs` |  | Where the signed DDO envelope is stored ([DDO storage](#ddo-storage-ipfs-or-your-own-s3)). |
+| `IPFS_UPLOAD_URL` | gateway | string |  |  | Required when `REMOTE_STORE=ipfs`. Kubo `.../api/v0/add` or a pinning service upload URL. |
+| `IPFS_UPLOAD_AUTHORIZATION` | gateway | string |  | yes | Full `Authorization` header value, e.g. `Bearer <jwt>`. |
+| `IPFS_GATEWAY_URL` | gateway | string |  |  | Read-back `<url>/ipfs/<cid>`; the node's own `IPFS_GATEWAY`. Required unless the upload URL is Kubo or `IPFS_VERIFY=false`. |
+| `IPFS_PROBE` | gateway | upload \| none | `upload` |  | Probe upload before anything is minted. |
+| `IPFS_VERIFY` | gateway | boolean | `true` |  | `false` publishes without reading the envelope back. |
 | `S3_ENDPOINT` | gateway | string |  |  | Required when `REMOTE_STORE=s3` (as are the bucket and the four S3 keys). |
-| `S3_REGION` | gateway | string |  |  |  |
+| `S3_NODE_ENDPOINT` | gateway | string |  |  | What the ocean-node is told, if it reaches the bucket differently. Defaults to `S3_ENDPOINT`. |
+| `S3_REGION` | gateway | string |  |  | `us-east-1` when empty; the zone on Exoscale. |
 | `S3_BUCKET` | gateway | string |  |  |  |
-| `S3_FORCE_PATH_STYLE` | gateway | boolean | `false` |  |  |
-| `S3_WRITE_ACCESS_KEY_ID` | gateway | string |  | yes |  |
+| `S3_PREFIX` | gateway | string | `ddo/` |  |  |
+| `S3_FORCE_PATH_STYLE` | gateway | boolean | `false` |  | `true` for MinIO and IP or localhost endpoints. |
+| `S3_NODE_FORCE_PATH_STYLE` | gateway | boolean | `false` |  | Same, for `S3_NODE_ENDPOINT`. |
+| `S3_WRITE_ACCESS_KEY_ID` | gateway | string |  | yes | `s3:PutObject` and `s3:DeleteObject` under the prefix. |
 | `S3_WRITE_SECRET_ACCESS_KEY` | gateway | string |  | yes |  |
-| `S3_READ_ACCESS_KEY_ID` | gateway | string |  | yes |  |
+| `S3_READ_ACCESS_KEY_ID` | gateway | string |  | yes | `s3:GetObject` under the prefix only; must differ from the write key. Goes into every on-chain pointer. |
 | `S3_READ_SECRET_ACCESS_KEY` | gateway | string |  | yes |  |
-| `IPFS_UPLOAD_URL` | gateway | string |  |  | Required when `REMOTE_STORE=ipfs`. |
 | `SIGNER_URL` | gateway | https URL | **required** |  | Set by the chart (`https://<release>-signer...:3001`). |
 | `SIGNER_TLS_CERT` | gateway | string |  |  | mTLS client certificate for gateway -> signer (PEM files). |
 | `SIGNER_TLS_KEY` | gateway | string |  |  | File path. Set by the chart (cert-manager or existing Secret). |
@@ -267,7 +344,7 @@ keys go under `config` / `gateway.config` / `signer.config` and secrets under
 | `BAO_TOKEN` | both | string |  | yes | Only with `BAO_AUTH=token` (compose development). Kubernetes uses the ServiceAccount token. |
 | `BAO_KV_MOUNT` | gateway | string | `nautilus-secrets` |  |  |
 | `BAO_CA_CERT` | both | string |  |  | File path of the OpenBao CA bundle. Set by the chart. |
-| `PAYMENT_TOKEN` | gateway | 0x address |  |  |  |
+| `PAYMENT_TOKEN` | gateway | 0x address | devEURAU on OP Sepolia |  | Without one, only free assets can be bought. |
 | `MAX_PER_ORDER` | gateway | decimal | `0` |  | Spend limits in payment-token units; checked when a job is queued and again before it runs. |
 | `MAX_PER_USER_DAY` | gateway | decimal | `0` |  |  |
 | `MAX_PER_WALLET_DAY` | gateway | decimal | `0` |  |  |

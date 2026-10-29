@@ -21,6 +21,7 @@ gateway:
   config:
     PUBLIC_URL: https://mcp.example.com
     OCEAN_NODE_URL: https://node.dataspace.example.com
+    # DDO store in the customer's own S3 bucket (the alternative to the IPFS default).
     REMOTE_STORE: s3
     S3_ENDPOINT: https://s3.eu-central-1.amazonaws.com
     S3_REGION: eu-central-1

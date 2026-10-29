@@ -26,6 +26,10 @@ write rpc_url "$RPC_URL"
 write signer_local_private_key "$SIGNER_LOCAL_PRIVATE_KEY"
 write nextcloud_admin_password "$NEXTCLOUD_ADMIN_PASSWORD"
 write nextcloud_app_password "$NEXTCLOUD_APP_PASSWORD"
+# DDO store: always written (empty when unused) so the bind mounts exist.
+write ipfs_upload_authorization "${IPFS_UPLOAD_AUTHORIZATION:-}"
+write s3_write_secret_access_key "${S3_WRITE_SECRET_ACCESS_KEY:-}"
+write s3_read_secret_access_key "${S3_READ_SECRET_ACCESS_KEY:-}"
 # The folder is private to the developer (0700); the files are world-readable inside it
 # only so the non-root container users (uid 65532 and others) can read the bind mounts.
 echo "wrote $(ls secrets | wc -l | tr -d ' ') secret files to deploy/compose/secrets/"
