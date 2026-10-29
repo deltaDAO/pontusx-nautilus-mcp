@@ -1,0 +1,342 @@
+# nautilus-mcp
+
+An MCP server that lets AI agents publish and consume Ocean Enterprise assets through
+[nautilus](https://github.com/deltaDAO/nautilus) (`@deltadao/nautilus` 2.0.0-beta.3) on
+behalf of the people in an organisation, with:
+
+- **one shared organisation wallet**, held in OpenBao and used only by a separate,
+  policy-enforcing signer;
+- **sign-in through the customer's existing Keycloak** (no new realm, no experimental flags);
+- **no secrets in the agent chat**: secrets are entered by humans on the gateway's own
+  pages and the agent only ever sees opaque references;
+- **human confirmation** of every write and spend, and an **audit trail** that names the
+  Keycloak user behind every operation;
+- **Nextcloud** as the data source and delivery inbox, and **Gaia-X** participant
+  credentials presented from walt.id only to allowlisted verifiers.
+
+The full design, threat model and security gates are in the design doc
+[`docs/agent-architecture.md`](docs/agent-architecture.md).
+
+## Architecture
+
+```
+Agent host ──OAuth 2.1 (customer Keycloak)──▶ gateway  (apps/gateway, scales, Streamable HTTP /mcp)
+                                                ├─ read tools ───────────────▶ ocean-node (parallel)
+                                                ├─ secret / confirm / admin pages (Keycloak login, same sub)
+                                                ├─ job queue in Postgres (one signed write at a time per wallet)
+                                                │    worker ─mTLS─▶ signer (apps/signer, 1 replica, tx policy)
+                                                │                     └─▶ OpenBao secp256k1 plugin (sign)
+                                                │    worker ───────▶ walt.id route-allowlist proxy ─▶ walt.id
+                                                ├─ secrets ──────▶ OpenBao KV v2 (nautilus-secrets, KV only)
+                                                ├─ Nextcloud (service account, publish folder, user inboxes)
+                                                └─ audit_events (INSERT-only role, hash chain, OpenBao anchor)
+```
+
+| Component | What it does | Runs as |
+| --- | --- | --- |
+| `apps/gateway` | MCP endpoint, OAuth resource server, web pages, queue workers. Holds **no** signing credential. | Deployment + HPA + PDB, the only Ingress |
+| `apps/signer` | `/api/v1` signer (signer-server compatible). Enforces the transaction policy (contracts, selectors, value and daily caps, message templates), authorises callers by `azp`, mTLS only. | Deployment, `replicas: 1`, `strategy: Recreate`, ClusterIP |
+| OpenBao | Holds the wallet key inside the secp256k1 plugin; KV v2 for the gateway's secrets. | Existing instance or the bundled official chart (HA Raft, 3 replicas) |
+| walt.id proxy | nginx that lets through only web3 login, session, wallet/credential/DID lists, credential import and the four presentation-exchange calls. Key export/sign and everything else are denied. | Optional Deployment |
+| Postgres | Jobs, secret metadata, shares, the audit log. Roles `nautilus_app`, `audit_writer` (INSERT only), `audit_reader`. | External, or an optional CloudNativePG cluster |
+
+Both apps come from **one image** (`Dockerfile`): the gateway is the default command, the
+signer and the CLI are selected by arguments:
+
+```sh
+docker run IMAGE                                   # gateway
+docker run IMAGE dist/apps/signer/main.js          # signer
+docker run IMAGE dist/apps/gateway/cli.js migrate  # also: doctor | setup keycloak | audit verify | audit anchor
+```
+
+## Repository layout
+
+| Path | Content |
+| --- | --- |
+| `apps/gateway`, `apps/signer`, `libs/*` | NestJS 12 monorepo (ESM, pnpm) |
+| `libs/db/migrations` | SQL migrations (drizzle-kit) incl. roles and grants |
+| `Dockerfile` | Multi-stage build, distroless Node 22 runtime, non-root, pinned digests |
+| `charts/nautilus-mcp` | Helm chart (values mirror the config keys; schema; examples) |
+| `deploy/openbao` | Policies, setup script, server config, plugin image, key-ceremony runbook |
+| `deploy/keycloak/realm-partial.json` | Manual alternative to `cli.js setup keycloak` |
+| `deploy/compose` | Development stack |
+| `skill/SKILL.md` | Agent Skill: how agents use the tools safely |
+| `.github/workflows/ci.yml` | Security gate G1 |
+
+## Quickstart (development, docker compose)
+
+Requirements: Docker with Compose v2, a testnet RPC URL and a testnet ocean-node URL, and
+the [`openbao-plugin-secp256k1`](../openbao-plugin-secp256k1) repository checked out next to
+this one (or `OPENBAO_PLUGIN_SRC` pointing at it).
+
+```sh
+cd deploy/compose
+cp .env.example .env
+# Replace every REPLACE value. On Apple silicon / arm64 set OPENBAO_PLUGIN_SHA256 to the
+# arm64 value listed in the file.
+./init-secrets.sh            # writes ./secrets/* (git-ignored) from .env
+docker compose up -d --build
+docker compose ps
+```
+
+| URL | What |
+| --- | --- |
+| http://localhost:3000/mcp | MCP endpoint (gateway) |
+| http://keycloak.localhost:8080 | Keycloak; realm `nautilus`, users `reader`, `publisher`, `consumer`, `admin` (password `KC_TEST_USER_PASSWORD`) |
+| http://localhost:8081 | Nextcloud |
+| http://127.0.0.1:8200 | OpenBao (dev mode, in memory) |
+
+What the stack does for you:
+- `openbao-plugin` builds `openbao-plugin-secp256k1` (our maintained fork: key generation
+  and digest signing only, no import or export) offline from its vendored modules and
+  installs it after checking its sha256; `openbao-setup` runs the production `deploy/openbao/setup.sh`
+  (plugin registration with sha256, mounts, policies), generates the wallet key **inside**
+  OpenBao, and issues two scoped tokens (gateway: KV only; signer: `sign` on one key only). The
+  dev root token never reaches an app.
+- `migrate` applies the migrations as the schema owner; `db-roles` sets the passwords of
+  the runtime roles.
+- The signer uses `KEY_BACKEND=local` with `SIGNER_LOCAL_PRIVATE_KEY` by default. To sign
+  with the OpenBao key instead, set `SIGNER_KEY_BACKEND=openbao` and add
+  `WALLET_ADDRESS_FILE: /run/bao/wallet-address` to the signer's environment.
+- The gateway is not on the walt.id network; it reaches walt.id only through `waltid-proxy`.
+
+Manual steps (once):
+1. **Nextcloud service account and folders.** Group folders need the app store:
+   ```sh
+   docker compose exec -u www-data nextcloud php occ app:install groupfolders
+   docker compose exec -u www-data -e OC_PASS="<choose one>" nextcloud php occ user:add --password-from-env ocean-publisher
+   docker compose exec -u www-data nextcloud php occ group:add ocean-publishers
+   docker compose exec -u www-data nextcloud php occ group:adduser ocean-publishers ocean-publisher
+   docker compose exec -u www-data nextcloud php occ groupfolders:create "Data Space - Publish"   # prints the folder id
+   docker compose exec -u www-data nextcloud php occ groupfolders:group <id> ocean-publishers
+   docker compose exec -u www-data nextcloud php occ user:auth-tokens:add ocean-publisher        # app password
+   ```
+   Put the app password into `NEXTCLOUD_APP_PASSWORD` in `.env` and
+   `docker compose up -d gateway`. Without the app store, create a shared folder
+   "Data Space - Publish" owned by `ocean-publisher` instead.
+2. **walt.id wallet.** `WALTID_WALLET_ID` is optional; set it when the organisation's
+   walt.id account has more than one wallet (wallet-api `GET /wallet-api/wallet/accounts/wallets`
+   after a web3 login lists them).
+3. **ocean-node / policy-server.** The stack uses the external testnet node in
+   `OCEAN_NODE_URL`. A commented-out local `ocean-node` service is in the compose file.
+   Note that an external node cannot fetch files from the local Nextcloud.
+
+Connect an agent host, e.g. Claude Code:
+
+```sh
+claude mcp add --transport http nautilus http://localhost:3000/mcp
+```
+
+and give it the skill in [`skill/SKILL.md`](skill/SKILL.md).
+
+## Kubernetes install (against an existing Keycloak)
+
+Prerequisites: Kubernetes ≥ 1.27 with a NetworkPolicy-enforcing CNI, cert-manager (or your
+own TLS Secrets), an Ingress controller, Postgres (external or the CloudNativePG operator),
+and OpenBao (existing, or the bundled chart).
+
+**Hosted walt.id (default).** The walt.id wallet with the organisation's Gaia-X credentials
+is hosted by the vendor, behind the vendor's route-allowlist proxy. The customer's cluster
+runs no walt.id and no proxy (`waltidProxy.enabled: false`). Set `WALTID_URL` to the
+vendor's https endpoint. The gateway logs in with the organisation wallet's web3 signature,
+produced by the signer, so no shared secret is needed. See
+`charts/nautilus-mcp/examples/values-hosted-waltid.yaml` and §3.1a of the design doc.
+
+**1. Keycloak (existing realm).** Create the three clients, four client roles and the
+audience mappers, either with the CLI (temporary admin credentials, revoke them afterwards):
+
+```sh
+docker run --rm -e KEYCLOAK_ISSUER=https://id.example.com/realms/acme \
+  -e PUBLIC_URL=https://mcp.example.com ... ghcr.io/deltadao/nautilus-mcp@sha256:<digest> \
+  dist/apps/gateway/cli.js setup keycloak
+```
+
+or by partial import of [`deploy/keycloak/realm-partial.json`](deploy/keycloak/realm-partial.json)
+(Realm settings → Action → Partial import, "Skip" existing). It creates:
+`nautilus-mcp-client` (public, PKCE, for agent hosts; audience `nautilus-mcp-gateway`),
+`nautilus-mcp-gateway` (confidential; web pages; owns the roles `ocean:read`,
+`ocean:publish`, `ocean:consume`, `ocean:admin`) and `nautilus-signer-caller` (client
+credentials; audience `nautilus-signer`). Replace `https://mcp.example.com` with your
+`PUBLIC_URL`, regenerate the two client secrets, and map the roles to your groups.
+(`keycloakSetup.enabled=true` runs the CLI as a pre-install hook instead.)
+
+**2. OpenBao.** Either point at your OpenBao (`existingOpenBao.address`) or enable the
+bundled chart (`openbao.enabled=true`, see
+[`examples/values-bundled-openbao.yaml`](charts/nautilus-mcp/examples/values-bundled-openbao.yaml)
+and the KMS seal examples). Then run the key ceremony in
+[`deploy/openbao/RUNBOOK.md`](deploy/openbao/RUNBOOK.md): initialise (KMS auto-unseal or
+Shamir 3-of-5), `setup.sh base`, `setup.sh create-account` (key generated inside the
+plugin), `setup.sh signer`, `setup.sh revoke-self`. The roles bind to the ServiceAccounts
+`<release>-signer` and `<release>-gateway` with token audience `openbao`.
+
+**3. Secrets.** Create these Kubernetes Secrets (plain, External Secrets or Sealed
+Secrets); the chart only references them and mounts them as files:
+
+| Secret content | Values key |
+| --- | --- |
+| gateway and signer-caller client secrets | `gateway.secrets.KEYCLOAK_GATEWAY_CLIENT_SECRET`, `...KEYCLOAK_SIGNER_CLIENT_SECRET` |
+| `openssl rand -base64 32` | `gateway.secrets.SESSION_SECRET` |
+| `postgres://nautilus_app:...`, `postgres://audit_writer:...`, `postgres://audit_reader:...` (`sslmode=verify-full`) | `gateway.secrets.DATABASE_URL`, `AUDIT_DATABASE_URL`, `AUDIT_READER_DATABASE_URL` |
+| schema owner URL | `migrations.databaseUrlSecret` |
+| Nextcloud app password of `ocean-publisher` | `gateway.secrets.NEXTCLOUD_APP_PASSWORD` |
+| S3 write/read keys (if `REMOTE_STORE=s3`) | `gateway.secrets.S3_*` |
+| RPC URL with API key | `gateway.secrets.RPC_URL`, `signer.secrets.RPC_URL` |
+
+**4. Install.** Start from
+[`examples/values-existing-openbao.yaml`](charts/nautilus-mcp/examples/values-existing-openbao.yaml):
+set the image digest, `KEYCLOAK_ISSUER`, `CHAIN_ID`, `PUBLIC_URL`, `OCEAN_NODE_URL`,
+`NEXTCLOUD_URL`, `signer.config.WALLET_ADDRESS`, the NetworkPolicy peers (ingress
+controller, Postgres, OpenBao, walt.id) and the spend limits.
+
+```sh
+helm upgrade --install nautilus-mcp oci://ghcr.io/deltadao/charts/nautilus-mcp \
+  -n nautilus-mcp --create-namespace -f my-values.yaml
+```
+
+The migration Job runs before install/upgrade; the chart refuses to render in production
+without an image digest or without TLS, and `values.schema.json` rejects secret keys in
+`config` sections.
+
+**5. Verify.**
+
+```sh
+helm test nautilus-mcp -n nautilus-mcp --logs   # cli.js doctor: OIDC, audience, Nextcloud, OpenBao, walt.id, node, RPC, balance
+```
+
+Then connect an agent host to `https://mcp.example.com/mcp` and sign in as a test user.
+
+## Configuration reference
+
+Every key is an environment variable, validated at startup with one error message listing
+every problem (`libs/config/schemas.ts`). Any key can also be given as `<KEY>_FILE`
+pointing at a file; secrets should only be given that way. In the Helm chart, non-secret
+keys go under `config` / `gateway.config` / `signer.config` and secrets under
+`gateway.secrets` / `signer.secrets`. Keys marked "set by the chart" are computed.
+
+| Key | App | Type | Default | Secret (`_FILE`) | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `NODE_ENV` | both | development \| production \| test | `production` |  | `production` enforces mTLS, the separate audit role, OpenBao secrets and https. |
+| `PORT` | both | integer | `gateway: 3000; signer: 3001` |  |  |
+| `PUBLIC_URL` | gateway | https URL | **required** |  | The public base URL of the gateway; the MCP endpoint is `${PUBLIC_URL}/mcp`. |
+| `LOG_LEVEL` | both | fatal \| error \| warn \| info \| debug \| trace | `info` |  |  |
+| `KEYCLOAK_ISSUER` | both | https URL | **required** |  |  |
+| `KEYCLOAK_GATEWAY_CLIENT_ID` | gateway | string | `nautilus-mcp-gateway` |  |  |
+| `KEYCLOAK_GATEWAY_CLIENT_SECRET` | gateway | string | **required** | yes |  |
+| `KEYCLOAK_MCP_ALLOWED_CLIENTS` | gateway | comma list |  |  | `nautilus-mcp-client`. Clients (`azp`) whose tokens may call `/mcp`; add the client id of each agent host you register. |
+| `KEYCLOAK_SIGNER_CLIENT_ID` | gateway | string | `nautilus-signer-caller` |  |  |
+| `KEYCLOAK_SIGNER_CLIENT_SECRET` | gateway | string | **required** | yes |  |
+| `SESSION_SECRET` | gateway | string | **required** | yes | 32+ random bytes (base64) encrypting the web-page session cookie. |
+| `DATABASE_URL` | gateway | postgres URL | **required** | yes |  |
+| `AUDIT_DATABASE_URL` | gateway | postgres URL | **required** | yes | Connection of the INSERT-only `audit_writer` role. |
+| `AUDIT_READER_DATABASE_URL` | gateway | postgres URL |  | yes | Connection of the read-only `audit_reader` role; enables audit_query. |
+| `CHAIN_ID` | both | integer | **required** |  |  |
+| `RPC_URL` | both | https URL | **required** | optional | Use the secret form (`RPC_URL_FILE`) when the URL contains an API key. |
+| `VERIFICATION_RPC_URL` | gateway | https URL |  | optional |  |
+| `OCEAN_NODE_URL` | gateway | https URL | **required** |  |  |
+| `TRUSTED_NODES` | gateway | comma list | `(empty)` |  | Nodes the gateway may publish to and present credentials for. Defaults to OCEAN_NODE_URL. |
+| `REMOTE_STORE` | gateway | s3 \| ipfs | `s3` |  |  |
+| `S3_ENDPOINT` | gateway | string |  |  | Required when `REMOTE_STORE=s3` (as are the bucket and the four S3 keys). |
+| `S3_REGION` | gateway | string |  |  |  |
+| `S3_BUCKET` | gateway | string |  |  |  |
+| `S3_FORCE_PATH_STYLE` | gateway | boolean | `false` |  |  |
+| `S3_WRITE_ACCESS_KEY_ID` | gateway | string |  | yes |  |
+| `S3_WRITE_SECRET_ACCESS_KEY` | gateway | string |  | yes |  |
+| `S3_READ_ACCESS_KEY_ID` | gateway | string |  | yes |  |
+| `S3_READ_SECRET_ACCESS_KEY` | gateway | string |  | yes |  |
+| `IPFS_UPLOAD_URL` | gateway | string |  |  | Required when `REMOTE_STORE=ipfs`. |
+| `SIGNER_URL` | gateway | https URL | **required** |  | Set by the chart (`https://<release>-signer...:3001`). |
+| `SIGNER_TLS_CERT` | gateway | string |  |  | mTLS client certificate for gateway -> signer (PEM files). |
+| `SIGNER_TLS_KEY` | gateway | string |  |  | File path. Set by the chart (cert-manager or existing Secret). |
+| `SIGNER_TLS_CA` | gateway | string |  |  | File path. Set by the chart. |
+| `WALTID_URL` | gateway | https URL | **required** |  | The vendor-hosted walt.id endpoint (behind the vendor's route-allowlist proxy), or the in-cluster proxy when `waltidProxy.enabled`. Never an unproxied walt.id. |
+| `WALTID_WALLET_ID` | gateway | string |  |  |  |
+| `WALTID_DID` | gateway | string |  |  |  |
+| `TRUSTED_VERIFIERS` | gateway | comma list | `(empty)` |  | Hosts allowed as openid4vp request_uri / response_uri targets. |
+| `GAIAX_TRUSTED_ISSUERS` | gateway | comma list | `(empty)` |  |  |
+| `GAIAX_CREDENTIAL_TYPES` | gateway | comma list | `gx:LegalPerson` |  |  |
+| `NEXTCLOUD_URL` | gateway | https URL | **required** |  |  |
+| `NEXTCLOUD_USER` | gateway | string | `ocean-publisher` |  |  |
+| `NEXTCLOUD_APP_PASSWORD` | gateway | string | **required** | yes |  |
+| `NEXTCLOUD_PUBLISH_FOLDER` | gateway | string | `Data Space - Publish` |  |  |
+| `NEXTCLOUD_INBOX_FOLDER` | gateway | string | `Data Space - Inbox` |  |  |
+| `NEXTCLOUD_SHARE_DAYS` | gateway | integer | `365` |  |  |
+| `SECRETS_BACKEND` | gateway | openbao \| env | `openbao` |  | `env` is for development only. |
+| `BAO_ADDR` | both | https URL |  |  | Required when `SECRETS_BACKEND=openbao` (gateway) or `KEY_BACKEND=openbao` (signer). Set by the chart. |
+| `BAO_AUTH` | both | kubernetes \| token | `kubernetes` |  |  |
+| `BAO_ROLE` | both | string | `gateway: nautilus-mcp-gateway; signer: nautilus-signer` |  |  |
+| `BAO_TOKEN` | both | string |  | yes | Only with `BAO_AUTH=token` (compose development). Kubernetes uses the ServiceAccount token. |
+| `BAO_KV_MOUNT` | gateway | string | `nautilus-secrets` |  |  |
+| `BAO_CA_CERT` | both | string |  |  | File path of the OpenBao CA bundle. Set by the chart. |
+| `PAYMENT_TOKEN` | gateway | 0x address |  |  |  |
+| `MAX_PER_ORDER` | gateway | decimal | `0` |  | Spend limits in payment-token units; checked when a job is queued and again before it runs. |
+| `MAX_PER_USER_DAY` | gateway | decimal | `0` |  |  |
+| `MAX_PER_WALLET_DAY` | gateway | decimal | `0` |  |  |
+| `MAX_PENDING_JOBS_PER_USER` | gateway | integer | `5` |  |  |
+| `JOB_DEADLINE_MINUTES` | gateway | integer | `30` |  |  |
+| `DEADLINE_GRACE_SECONDS` | gateway | integer |  |  | `60`. Wait for an aborted job before the queue continues. |
+| `DOWNLOAD_TIMEOUT_SECONDS` | gateway | integer |  |  | `600`. Overall timeout of a download into Nextcloud. |
+| `MAX_DOWNLOAD_BYTES` | gateway | integer |  |  | `5368709120`. Also capped by the size the asset declares. |
+| `NEXTCLOUD_UPLOAD_TIMEOUT_SECONDS` | gateway | integer |  |  | `900`. |
+| `ALLOW_INSECURE_HTTP` | both | boolean | `false` |  | Development only; rejected in production. |
+| `SIGNER_AUDIENCE` | signer | string | `nautilus-signer` |  | The audience the caller's token must carry (Audience mapper on the caller client). |
+| `SIGNER_ALLOWED_CLIENTS` | signer | comma list | `nautilus-signer-caller` |  | Keycloak client ids allowed to call the signer (matched against `azp`). |
+| `KEY_BACKEND` | signer | openbao \| local | `openbao` |  | `local` is refused in production and not accepted by the Helm chart. |
+| `BAO_SECP_MOUNT` | signer | string | `secp` |  |  |
+| `WALLET_ADDRESS` | signer | 0x address |  |  | The wallet address held by the plugin. |
+| `LOCAL_PRIVATE_KEY` | signer | string |  | yes | Development only: a raw private key for KEY_BACKEND=local. |
+| `POLICY_FILE` | signer | string |  |  | JSON file with the transaction policy; defaults are derived from the Ocean ABIs. |
+| `TLS_CERT` | signer | string |  |  | File path of the signer server certificate. Set by the chart. |
+| `TLS_KEY` | signer | string |  |  | File path. Set by the chart. |
+| `TLS_CLIENT_CA` | signer | string |  |  | CA that issued the gateway's client certificate; enables mandatory mTLS. |
+| `RECEIPT_TIMEOUT_SECONDS` | signer | integer | `180` |  |  |
+
+## Security model
+
+**The agent never reads a secret.** Secrets are entered by a human on the gateway's
+secret page (URL-mode elicitation, Keycloak login as the same user), stored in OpenBao KV,
+and resolved only inside the queue worker, after checking owner and allowed destination
+origins. Tool results, errors, job results and logs pass through an output guard. Writes
+need human confirmation on the confirm page; spend limits are checked when queued and again
+before running.
+
+**Which layer enforces what:**
+
+| Control | Enforced by | What it stops |
+| --- | --- | --- |
+| Only the signer can sign | OpenBao policies: `signer.hcl` (`keys/<address>/sign` on one key; key generation, listing, other keys, KV denied) and `gateway.hcl` (KV only, every `secp/` path denied); separate Kubernetes auth roles bound to separate ServiceAccounts | A compromised gateway calling OpenBao to sign or export the key |
+| Only the gateway reaches the signer | NetworkPolicy (ingress from gateway pods only) **and** mTLS (client certificate) **and** Keycloak client credentials checked by `azp` + audience | Other pods or a stolen token alone |
+| What the signer will sign | The signer's transaction policy (contracts, selectors, caps, message templates) | A compromised gateway signing arbitrary transactions or messages |
+| Gateway → OpenBao | NetworkPolicy allows TCP 8200 (the gateway needs KV); it **cannot** filter paths, so the path restriction is the OpenBao policy. Put KV on a separate OpenBao instance to make the network layer sufficient on its own. | – |
+| Gateway → walt.id only via a route-allowlist proxy | Hosted walt.id: the vendor's proxy is the only public entry to the wallet; self-hosted: NetworkPolicy gives only the in-cluster proxy a path to walt.id. Either way the allowlist denies key export/sign and everything not listed | Key export, raw credential access, issuance flows |
+| Default deny | NetworkPolicy for every pod of the release; egress to DNS, Postgres, OpenBao, the proxy and the internet (443, private ranges excluded) only where needed | Lateral movement |
+| Pod hardening | Restricted PSS settings: non-root, read-only root filesystem, `seccompProfile: RuntimeDefault`, all capabilities dropped, no ServiceAccount token except a projected OpenBao-audience token | Container escape surface |
+| Audit integrity | INSERT-only DB role, append-only trigger, hash chain, anchors in OpenBao KV (no delete for the gateway) and its audit devices | Silent history changes |
+
+OpenBao without an HSM is acceptable when hardened (KMS auto-unseal or Shamir 3-of-5,
+root token revoked, key generated in the plugin, audit devices, dedicated host); the
+residual risk (root on an unsealed host can read memory) is bounded by keeping the wallet a
+**hot wallet** with a small balance. See the design doc and
+[`deploy/openbao/RUNBOOK.md`](deploy/openbao/RUNBOOK.md) for the key ceremony, top-up,
+rotation and the revocation drill for a compromised gateway.
+
+## Supply chain and CI (gate G1)
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every pull request:
+pnpm install with the supply-chain settings (and a check that they are not weakened),
+typecheck, build, test, `drizzle-kit check`, `pnpm audit`, OSV scan of the lockfile,
+Semgrep, gitleaks over the full history, a pinned-digest policy, `helm lint` and
+`helm template` of every example, kube-linter, `docker compose config`, the image build
+with a Trivy vulnerability scan, a Trivy **license** scan against the allowlist (MIT,
+Apache-2.0, BSD-2/3, ISC, 0BSD, MPL-2.0; GPL, AGPL, LGPL, SSPL, BUSL fail), a CycloneDX
+SBOM, and a reproducibility check of the OpenBao plugin build.
+
+`pnpm-workspace.yaml` enforces a 3-day `minimumReleaseAge`, `trustPolicy: no-downgrade`,
+`strictDepBuilds` and `blockExoticSubdeps`. Use pnpm only.
+
+## Licensing
+
+nautilus-mcp is proprietary. Third-party components and their licenses are listed in
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md), generated by
+`node scripts/third-party-notices.mjs`. No code from enterprise-market or policy-server
+(GPL-3.0 with the OEC restriction) or from signer-server (license unclear) is included;
+those components are used over the network only, if at all.

@@ -1,0 +1,255 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $fullname := include "nautilus-mcp.fullname" . -}}
+{{- $np := .Values.networkPolicy -}}
+{{- $sel := include "nautilus-mcp.selectorLabels" . -}}
+{{- $gatewayPort := .Values.gateway.config.PORT | default 3000 | int -}}
+{{- $signerPort := .Values.signer.config.PORT | default 3001 | int -}}
+# Enforcement layers (see README "Security model"):
+# - These NetworkPolicies decide which pods may open which TCP connections (L3/L4).
+# - OpenBao policies decide which API paths a token may use (gateway: KV only; signer:
+#   sign on one key). NetworkPolicies cannot see paths.
+# - mTLS decides who may talk to the signer even if a NetworkPolicy is missing.
+#
+# 1. Default deny for every pod of this release (ingress and egress).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-default-deny
+  labels:
+    {{- include "nautilus-mcp.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+      app.kubernetes.io/part-of: nautilus-mcp
+  policyTypes: [Ingress, Egress]
+---
+# 2. Gateway (and the doctor test pod, which shares its network role).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-gateway
+  labels:
+    {{- include "nautilus-mcp.componentLabels" (list . "gateway") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+      {{- include "nautilus-mcp.netRole" "gateway" | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            {{- toYaml $np.ingressController.namespaceSelector | nindent 12 }}
+          {{- with $np.ingressController.podSelector }}
+          podSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      ports:
+        - { protocol: TCP, port: {{ $gatewayPort }} }
+    {{- with $np.extraGatewayIngress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  egress:
+    {{- include "nautilus-mcp.dnsEgress" . | nindent 4 }}
+    # Signer (mTLS).
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- $sel | nindent 14 }}
+              {{- include "nautilus-mcp.netRole" "signer" | nindent 14 }}
+      ports:
+        - { protocol: TCP, port: {{ $signerPort }} }
+    {{- if .Values.waltidProxy.enabled }}
+    # walt.id only through the route-allowlist proxy. There is no rule to walt.id itself.
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- $sel | nindent 14 }}
+              {{- include "nautilus-mcp.netRole" "waltid-proxy" | nindent 14 }}
+      ports:
+        - { protocol: TCP, port: {{ .Values.waltidProxy.port }} }
+    {{- end }}
+    # OpenBao: KV for secrets. The gateway's OpenBao policy denies every secp/ path.
+    {{- include "nautilus-mcp.openbaoEgress" . | nindent 4 }}
+    {{- include "nautilus-mcp.postgresEgress" . | nindent 4 }}
+    {{- include "nautilus-mcp.externalEgress" . | nindent 4 }}
+    {{- with $np.extraGatewayEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+---
+# 3. Signer: ingress only from gateway pods; egress only to OpenBao, the RPC, Keycloak
+#    (JWKS for the caller's token) and DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-signer
+  labels:
+    {{- include "nautilus-mcp.componentLabels" (list . "signer") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+      {{- include "nautilus-mcp.netRole" "signer" | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- $sel | nindent 14 }}
+              {{- include "nautilus-mcp.netRole" "gateway" | nindent 14 }}
+      ports:
+        - { protocol: TCP, port: {{ $signerPort }} }
+  egress:
+    {{- include "nautilus-mcp.dnsEgress" . | nindent 4 }}
+    {{- include "nautilus-mcp.openbaoEgress" . | nindent 4 }}
+    # RPC
+    {{- include "nautilus-mcp.peerOrExternalEgress" (list . $np.rpc) | nindent 4 }}
+    # Keycloak (OIDC discovery and JWKS)
+    {{- include "nautilus-mcp.peerOrExternalEgress" (list . $np.keycloak) | nindent 4 }}
+    {{- with $np.extraSignerEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- if .Values.waltidProxy.enabled }}
+---
+# 4. walt.id proxy: only the gateway may call it; it may call only walt.id.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-waltid-proxy
+  labels:
+    {{- include "nautilus-mcp.componentLabels" (list . "waltid-proxy") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+      {{- include "nautilus-mcp.netRole" "waltid-proxy" | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- $sel | nindent 14 }}
+              {{- include "nautilus-mcp.netRole" "gateway" | nindent 14 }}
+      ports:
+        - { protocol: TCP, port: {{ .Values.waltidProxy.port }} }
+  egress:
+    {{- include "nautilus-mcp.dnsEgress" . | nindent 4 }}
+    {{- if include "nautilus-mcp.hasPeers" $np.waltid }}
+    - to:
+        {{- include "nautilus-mcp.peers" $np.waltid | nindent 8 }}
+      ports:
+        - { protocol: TCP, port: {{ $np.waltid.port }} }
+    {{- else }}
+    {{- include "nautilus-mcp.externalEgress" . | nindent 4 }}
+    {{- end }}
+{{- end }}
+{{- if .Values.migrations.enabled }}
+---
+# 5. Migration job: Postgres only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-migrate
+  labels:
+    {{- include "nautilus-mcp.componentLabels" (list . "migrate") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+      {{- include "nautilus-mcp.netRole" "migrate" | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "nautilus-mcp.dnsEgress" . | nindent 4 }}
+    {{- include "nautilus-mcp.postgresEgress" . | nindent 4 }}
+{{- end }}
+{{- if .Values.keycloakSetup.enabled }}
+---
+# 6. Keycloak setup job: Keycloak only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-keycloak-setup
+  labels:
+    {{- include "nautilus-mcp.componentLabels" (list . "keycloak-setup") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+      {{- include "nautilus-mcp.netRole" "keycloak-setup" | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "nautilus-mcp.dnsEgress" . | nindent 4 }}
+    {{- include "nautilus-mcp.peerOrExternalEgress" (list . $np.keycloak) | nindent 4 }}
+{{- end }}
+{{- if .Values.openbao.enabled }}
+---
+# 7. Bundled OpenBao: API only from signer, gateway and named operator peers; Raft only
+#    between OpenBao pods; egress to DNS, peers, the API server (TokenReview) and the KMS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-openbao
+  labels:
+    {{- include "nautilus-mcp.componentLabels" (list . "openbao") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: openbao
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- $sel | nindent 14 }}
+              {{- include "nautilus-mcp.netRole" "signer" | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- $sel | nindent 14 }}
+              {{- include "nautilus-mcp.netRole" "gateway" | nindent 14 }}
+        {{- with $np.openbao.operatorPeers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      ports:
+        - { protocol: TCP, port: 8200 }
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: openbao
+              app.kubernetes.io/instance: {{ .Release.Name }}
+      ports:
+        - { protocol: TCP, port: 8200 }
+        - { protocol: TCP, port: 8201 }
+  egress:
+    {{- include "nautilus-mcp.dnsEgress" . | nindent 4 }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: openbao
+              app.kubernetes.io/instance: {{ .Release.Name }}
+      ports:
+        - { protocol: TCP, port: 8200 }
+        - { protocol: TCP, port: 8201 }
+    {{- with $np.openbao.kubeApiServer.cidrs }}
+    - to:
+        {{- range . }}
+        - ipBlock: { cidr: {{ . }} }
+        {{- end }}
+      ports:
+        {{- range $np.openbao.kubeApiServer.ports }}
+        - { protocol: TCP, port: {{ . }} }
+        {{- end }}
+    {{- end }}
+    {{- with $np.openbao.kmsEgress.cidrs }}
+    - to:
+        {{- range . }}
+        - ipBlock: { cidr: {{ . }} }
+        {{- end }}
+      ports:
+        {{- range $np.openbao.kmsEgress.ports }}
+        - { protocol: TCP, port: {{ . }} }
+        {{- end }}
+    {{- end }}
+{{- end }}
+{{- end }}

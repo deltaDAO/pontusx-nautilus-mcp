@@ -1,0 +1,81 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "bff816d4-57cc-4c34-ab0a-90f116cf7918",
+  "prevIds": [
+    "375c2665-78fa-4c6a-873f-f26eba95803c"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "jobs",
+        "spent_amount"
+      ],
+      "writes": [
+        "s|col|public.jobs.spent_amount",
+        "n|col|public.jobs.spent_amount",
+        "e|col|public.jobs.spent_amount"
+      ],
+      "reads": [
+        "n|tbl|public.jobs",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "jobs",
+        "spent_at"
+      ],
+      "writes": [
+        "s|col|public.jobs.spent_at",
+        "n|col|public.jobs.spent_at",
+        "e|col|public.jobs.spent_at"
+      ],
+      "reads": [
+        "n|tbl|public.jobs",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "jobs",
+        "name": "spent_amount",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "jobs",
+        "name": "spent_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

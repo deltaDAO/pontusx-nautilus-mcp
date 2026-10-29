@@ -1,0 +1,36 @@
+{{- $fullname := include "nautilus-mcp.fullname" . -}}
+nautilus-mcp {{ .Chart.AppVersion }} is installed as release "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+
+MCP endpoint:  {{ default "<gateway.config.PUBLIC_URL is not set>" .Values.gateway.config.PUBLIC_URL }}/mcp
+Gateway:       {{ $fullname }}-gateway ({{ if .Values.gateway.autoscaling.enabled }}HPA {{ .Values.gateway.autoscaling.minReplicas }}-{{ .Values.gateway.autoscaling.maxReplicas }}{{ else }}{{ .Values.gateway.replicaCount }} replicas{{ end }})
+Signer:        {{ $fullname }}-signer (1 replica, Recreate, ClusterIP only, mTLS {{ ternary "on" "OFF" .Values.tls.enabled }})
+OpenBao:       {{ default "<not configured>" (include "nautilus-mcp.baoAddr" .) }}{{ if .Values.openbao.enabled }} (bundled){{ end }}
+walt.id proxy: {{ ternary (printf "%s-waltid-proxy -> %s" $fullname .Values.waltidProxy.upstream.url) "disabled" .Values.waltidProxy.enabled }}
+NetworkPolicy: {{ ternary "enabled (default deny)" "DISABLED" .Values.networkPolicy.enabled }}
+
+Next steps:
+1. Check every integration:
+     helm test {{ .Release.Name }} -n {{ .Release.Namespace }} --logs
+{{- if .Values.openbao.enabled }}
+2. The bundled OpenBao starts sealed and uninitialised. Run the key ceremony
+   (deploy/openbao/RUNBOOK.md): init (KMS or Shamir 3-of-5), setup.sh base,
+   create-account, signer, revoke-self. Then set signer.config.WALLET_ADDRESS and upgrade.
+{{- else }}
+2. In your OpenBao, bind the roles to these ServiceAccounts (deploy/openbao/setup.sh):
+     signer:  {{ .Release.Namespace }}/{{ include "nautilus-mcp.signerSA" . }}  -> role {{ .Values.signer.config.BAO_ROLE }}
+     gateway: {{ .Release.Namespace }}/{{ include "nautilus-mcp.gatewaySA" . }} -> role {{ .Values.gateway.config.BAO_ROLE }}
+   Token audience: {{ .Values.openbaoAuth.tokenAudience }}
+{{- end }}
+{{- if not .Values.signer.config.WALLET_ADDRESS }}
+
+WARNING: signer.config.WALLET_ADDRESS is empty; the signer will not start until it is set.
+{{- end }}
+{{- if not .Values.networkPolicy.enabled }}
+
+WARNING: NetworkPolicies are disabled. Any pod can then connect to the signer, OpenBao and
+walt.id; only mTLS (signer) and the OpenBao policies (signing paths) still protect them.
+{{- end }}
+{{- if not .Values.image.digest }}
+
+WARNING: image.digest is empty. Pin the signed image by digest for production.
+{{- end }}

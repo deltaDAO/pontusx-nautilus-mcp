@@ -1,0 +1,53 @@
+{
+  "name": "nautilus-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MCP gateway and policy signer for agents operating a shared Ocean Enterprise wallet with nautilus",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "pnpm build && node --test \"dist/libs/**/*.test.js\" \"dist/apps/**/*.test.js\"",
+    "start:gateway": "node dist/apps/gateway/main.js",
+    "start:signer": "node dist/apps/signer/main.js",
+    "cli": "node dist/apps/gateway/cli.js",
+    "db:generate": "drizzle-kit generate",
+    "db:check": "drizzle-kit check"
+  },
+  "dependencies": {
+    "@deltadao/nautilus": "2.0.0-beta.3",
+    "@modelcontextprotocol/express": "2.0.2",
+    "@modelcontextprotocol/node": "2.1.2",
+    "@modelcontextprotocol/server": "2.4.0",
+    "@nestjs/common": "12.2.0",
+    "@nestjs/config": "12.0.1",
+    "@nestjs/core": "12.2.0",
+    "@nestjs/platform-express": "12.2.0",
+    "@nestjs/terminus": "12.1.0",
+    "@oceanprotocol/contracts": "2.10.0",
+    "@oceanprotocol/ddo-js": "1.0.0",
+    "@oceanprotocol/lib": "9.2.2",
+    "drizzle-orm": "1.0.0-rc.5",
+    "ethers": "6.17.0",
+    "jose": "6.2.13",
+    "openid-client": "6.8.8",
+    "pg": "8.23.1",
+    "pino": "10.4.0",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2",
+    "undici": "7.30.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "5.0.6",
+    "@types/node": "22.20.5",
+    "@types/pg": "8.23.1",
+    "drizzle-kit": "1.0.0-rc.5",
+    "typescript": "5.9.3"
+  },
+  "packageManager": "pnpm@12.15.0"
+}

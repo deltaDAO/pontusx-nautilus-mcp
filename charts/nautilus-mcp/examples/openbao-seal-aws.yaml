@@ -1,0 +1,78 @@
+# KMS auto-unseal with AWS KMS for the bundled OpenBao. Use together with
+# values-bundled-openbao.yaml. Credentials come from the workload identity of the OpenBao
+# ServiceAccount, never from a static key in values or Secrets.
+#
+# The raft config is a single string in the subchart, so this file repeats it with the
+# seal stanza added. Keep it in sync with charts/nautilus-mcp/values.yaml.
+#
+# Initialise with recovery keys (deploy/openbao/RUNBOOK.md section 1):
+#   bao operator init -recovery-shares=5 -recovery-threshold=3 -recovery-pgp-keys=...
+
+networkPolicy:
+  openbao:
+    # KMS endpoint egress for the OpenBao pods (VPC endpoint or AWS ranges for kms.<region>).
+    kmsEgress:
+      cidrs: [REPLACE-ME/32]
+      ports: [443]
+
+openbao:
+  server:
+    serviceAccount:
+      # IRSA: an IAM role allowed kms:Encrypt, kms:Decrypt, kms:DescribeKey on that key only.
+      annotations:
+        eks.amazonaws.com/role-arn: arn:aws:iam::111122223333:role/REPLACE-ME-openbao-unseal
+    ha:
+      raft:
+        config: |
+          seal "awskms" {
+            region     = "eu-central-1"
+            kms_key_id = "arn:aws:kms:eu-central-1:111122223333:key/REPLACE-ME"
+          }
+
+          ui = false
+          disable_mlock = true
+          plugin_directory = "/openbao/plugins"
+          log_format = "json"
+
+          listener "tcp" {
+            address         = "[::]:8200"
+            cluster_address = "[::]:8201"
+            tls_cert_file   = "/openbao/userconfig/nautilus-mcp-openbao-tls/tls.crt"
+            tls_key_file    = "/openbao/userconfig/nautilus-mcp-openbao-tls/tls.key"
+            tls_min_version = "tls13"
+          }
+
+          storage "raft" {
+            path = "/openbao/data"
+            retry_join {
+              leader_api_addr         = "https://{{ template "openbao.fullname" . }}-0.{{ template "openbao.fullname" . }}-internal:8200"
+              leader_ca_cert_file     = "/openbao/userconfig/nautilus-mcp-openbao-tls/ca.crt"
+            }
+            retry_join {
+              leader_api_addr         = "https://{{ template "openbao.fullname" . }}-1.{{ template "openbao.fullname" . }}-internal:8200"
+              leader_ca_cert_file     = "/openbao/userconfig/nautilus-mcp-openbao-tls/ca.crt"
+            }
+            retry_join {
+              leader_api_addr         = "https://{{ template "openbao.fullname" . }}-2.{{ template "openbao.fullname" . }}-internal:8200"
+              leader_ca_cert_file     = "/openbao/userconfig/nautilus-mcp-openbao-tls/ca.crt"
+            }
+          }
+
+          service_registration "kubernetes" {}
+
+          # Audit devices are declared here (OpenBao 2.x refuses to enable them via the API).
+          # With several devices a request succeeds if one can record it; with none, OpenBao
+          # refuses requests (fail closed). Ship the file to the SIEM with the log agent.
+          audit "file" "file" {
+            description = "audit log on the audit PVC"
+            options {
+              file_path = "/openbao/audit/audit.log"
+              mode      = "0600"
+            }
+          }
+          # audit "socket" "siem" {
+          #   options {
+          #     address     = "siem-collector.logging.svc:9090"
+          #     socket_type = "tcp"
+          #   }
+          # }

@@ -1,0 +1,144 @@
+{{- if and .Values.tls.enabled .Values.tls.certManager.enabled }}
+{{- $fullname := include "nautilus-mcp.fullname" . -}}
+{{- $cm := .Values.tls.certManager -}}
+{{- $issuer := $cm.issuerRef -}}
+{{- if not $issuer }}
+{{- $issuer = dict "name" (printf "%s-ca" $fullname) "kind" "Issuer" "group" "cert-manager.io" }}
+# No issuer given: a self-signed root, used only to sign this release's CA, and a CA
+# Issuer that signs the component certificates. The CA private key never leaves the
+# cert-manager Secret.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ $fullname }}-selfsigned
+  labels:
+    {{- include "nautilus-mcp.labels" . | nindent 4 }}
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $fullname }}-ca
+  labels:
+    {{- include "nautilus-mcp.labels" . | nindent 4 }}
+spec:
+  isCA: true
+  commonName: {{ $fullname }}-internal-ca
+  secretName: {{ $fullname }}-ca
+  duration: 87600h
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 384
+    rotationPolicy: Always
+  issuerRef:
+    name: {{ $fullname }}-selfsigned
+    kind: Issuer
+    group: cert-manager.io
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ $fullname }}-ca
+  labels:
+    {{- include "nautilus-mcp.labels" . | nindent 4 }}
+spec:
+  ca:
+    secretName: {{ $fullname }}-ca
+---
+{{- end }}
+{{- if not .Values.tls.signer.existingSecret }}
+# Signer server certificate (mTLS server side).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $fullname }}-signer
+  labels:
+    {{- include "nautilus-mcp.componentLabels" (list . "signer") | nindent 4 }}
+spec:
+  secretName: {{ include "nautilus-mcp.tlsSecret" (list . "signer") }}
+  duration: {{ $cm.duration }}
+  renewBefore: {{ $cm.renewBefore }}
+  privateKey: { algorithm: ECDSA, size: 256, rotationPolicy: Always }
+  usages: [server auth, digital signature, key encipherment]
+  dnsNames:
+    - {{ $fullname }}-signer
+    - {{ $fullname }}-signer.{{ .Release.Namespace }}
+    - {{ include "nautilus-mcp.signerHost" . }}
+  issuerRef:
+    {{- toYaml $issuer | nindent 4 }}
+---
+{{- end }}
+{{- if not .Values.tls.gatewayClient.existingSecret }}
+# Gateway client certificate (gateway -> signer mTLS).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $fullname }}-gateway-client
+  labels:
+    {{- include "nautilus-mcp.componentLabels" (list . "gateway") | nindent 4 }}
+spec:
+  secretName: {{ include "nautilus-mcp.tlsSecret" (list . "gatewayClient") }}
+  duration: {{ $cm.duration }}
+  renewBefore: {{ $cm.renewBefore }}
+  privateKey: { algorithm: ECDSA, size: 256, rotationPolicy: Always }
+  usages: [client auth, digital signature, key encipherment]
+  commonName: {{ $fullname }}-gateway
+  uris:
+    - spiffe://{{ .Release.Namespace }}/sa/{{ include "nautilus-mcp.gatewaySA" . }}
+  issuerRef:
+    {{- toYaml $issuer | nindent 4 }}
+---
+{{- end }}
+{{- if and .Values.waltidProxy.enabled (not .Values.tls.waltidProxy.existingSecret) }}
+# walt.id proxy server certificate.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $fullname }}-waltid-proxy
+  labels:
+    {{- include "nautilus-mcp.componentLabels" (list . "waltid-proxy") | nindent 4 }}
+spec:
+  secretName: {{ include "nautilus-mcp.tlsSecret" (list . "waltidProxy") }}
+  duration: {{ $cm.duration }}
+  renewBefore: {{ $cm.renewBefore }}
+  privateKey: { algorithm: ECDSA, size: 256, rotationPolicy: Always }
+  usages: [server auth, digital signature, key encipherment]
+  dnsNames:
+    - {{ $fullname }}-waltid-proxy
+    - {{ $fullname }}-waltid-proxy.{{ .Release.Namespace }}
+    - {{ include "nautilus-mcp.proxyHost" . }}
+  issuerRef:
+    {{- toYaml $issuer | nindent 4 }}
+---
+{{- end }}
+{{- if and .Values.openbao.enabled (not .Values.tls.openbao.existingSecret) }}
+{{- $bao := include "nautilus-mcp.openbaoFullname" . }}
+# Bundled OpenBao listener certificate (API and Raft cluster traffic).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $fullname }}-openbao
+  labels:
+    {{- include "nautilus-mcp.componentLabels" (list . "openbao") | nindent 4 }}
+spec:
+  secretName: {{ .Values.tls.openbao.secretName }}
+  duration: {{ $cm.duration }}
+  renewBefore: {{ $cm.renewBefore }}
+  privateKey: { algorithm: ECDSA, size: 256, rotationPolicy: Always }
+  usages: [server auth, client auth, digital signature, key encipherment]
+  dnsNames:
+    - {{ $bao }}
+    - {{ $bao }}.{{ .Release.Namespace }}.svc
+    - {{ $bao }}-active
+    - {{ $bao }}-active.{{ .Release.Namespace }}.svc
+    - {{ $bao }}-internal
+    - "*.{{ $bao }}-internal"
+    - "*.{{ $bao }}-internal.{{ .Release.Namespace }}.svc"
+  ipAddresses:
+    - 127.0.0.1
+  issuerRef:
+    {{- toYaml $issuer | nindent 4 }}
+{{- end }}
+{{- end }}

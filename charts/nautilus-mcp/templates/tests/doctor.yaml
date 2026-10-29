@@ -1,0 +1,42 @@
+{{- if .Values.tests.enabled }}
+# `helm test`: `cli.js doctor` checks every integration (OIDC discovery and audience,
+# Nextcloud, OpenBao seal state and policy, walt.id login, node, RPC, balance) with the
+# gateway's configuration, ServiceAccount and network role, and prints a pass/fail table.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "nautilus-mcp.fullname" . }}-doctor
+  labels:
+    {{- include "nautilus-mcp.componentLabels" (list . "doctor") | nindent 4 }}
+    {{- include "nautilus-mcp.netRole" "gateway" | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    ignore-check.kube-linter.io/env-var-secret: "only *_FILE paths and non-secret names; secret values are mounted files"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  serviceAccountName: {{ include "nautilus-mcp.gatewaySA" . }}
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  securityContext:
+    {{- include "nautilus-mcp.podSecurityContext" . | nindent 4 }}
+  {{- with .Values.imagePullSecrets }}
+  imagePullSecrets:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  containers:
+    - name: doctor
+      image: {{ include "nautilus-mcp.image" . }}
+      imagePullPolicy: {{ .Values.image.pullPolicy }}
+      args: ["dist/apps/gateway/cli.js", "doctor"]
+      env:
+        {{- include "nautilus-mcp.gatewayEnv" . | nindent 8 }}
+      resources:
+        {{- toYaml .Values.migrations.resources | nindent 8 }}
+      securityContext:
+        {{- include "nautilus-mcp.containerSecurityContext" . | nindent 8 }}
+      volumeMounts:
+        {{- include "nautilus-mcp.gatewayVolumeMounts" . | nindent 8 }}
+  volumes:
+    {{- include "nautilus-mcp.gatewayVolumes" . | nindent 4 }}
+{{- end }}

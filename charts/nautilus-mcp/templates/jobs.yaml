@@ -1,0 +1,134 @@
+{{- $fullname := include "nautilus-mcp.fullname" . -}}
+{{- if .Values.migrations.enabled }}
+{{- $m := .Values.migrations -}}
+{{- $dbSecret := $m.databaseUrlSecret -}}
+{{- if and (not $dbSecret.name) .Values.postgresql.cnpg.enabled }}
+{{- $dbSecret = dict "name" (printf "%s-pg-app" $fullname) "key" "uri" }}
+{{- end }}
+# Schema migrations as the schema owner (`cli.js migrate`). The app never runs DDL.
+# With a bundled CNPG cluster the database does not exist before install, so the job
+# runs post-install there; otherwise pre-install. Always pre-upgrade.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $fullname }}-migrate-{{ .Release.Revision }}
+  labels:
+    {{- include "nautilus-mcp.componentLabels" (list . "migrate") | nindent 4 }}
+  annotations:
+    helm.sh/hook: {{ ternary "post-install,pre-upgrade" "pre-install,pre-upgrade" .Values.postgresql.cnpg.enabled }}
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ $m.backoffLimit }}
+  activeDeadlineSeconds: {{ $m.activeDeadlineSeconds }}
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        {{- include "nautilus-mcp.componentLabels" (list . "migrate") | nindent 8 }}
+        {{- include "nautilus-mcp.netRole" "migrate" | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        {{- include "nautilus-mcp.podSecurityContext" . | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: migrate
+          image: {{ include "nautilus-mcp.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["dist/apps/gateway/cli.js", "migrate"]
+          env:
+            - name: NODE_ENV
+              value: {{ .Values.config.NODE_ENV | default "production" | quote }}
+            - name: LOG_LEVEL
+              value: {{ .Values.config.LOG_LEVEL | default "info" | quote }}
+            - name: DATABASE_URL_FILE
+              value: /var/run/nautilus/secrets/DATABASE_URL
+          resources:
+            {{- toYaml $m.resources | nindent 12 }}
+          securityContext:
+            {{- include "nautilus-mcp.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - name: db
+              mountPath: /var/run/nautilus/secrets
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: db
+          secret:
+            secretName: {{ $dbSecret.name }}
+            defaultMode: 0440
+            items:
+              - key: {{ $dbSecret.key }}
+                path: DATABASE_URL
+        - name: tmp
+          emptyDir: { sizeLimit: 32Mi }
+{{- end }}
+{{- if .Values.keycloakSetup.enabled }}
+{{- $k := .Values.keycloakSetup }}
+---
+# Optional: `cli.js setup keycloak` creates the clients, roles and audience mappers in the
+# EXISTING realm with temporary admin credentials. Delete the admin Secret afterwards.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $fullname }}-keycloak-setup
+  labels:
+    {{- include "nautilus-mcp.componentLabels" (list . "keycloak-setup") | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install
+    helm.sh/hook-weight: "-5"
+    ignore-check.kube-linter.io/env-var-secret: "only *_FILE paths and non-secret names; secret values are mounted files"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ $k.backoffLimit }}
+  activeDeadlineSeconds: {{ $k.activeDeadlineSeconds }}
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        {{- include "nautilus-mcp.componentLabels" (list . "keycloak-setup") | nindent 8 }}
+        {{- include "nautilus-mcp.netRole" "keycloak-setup" | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        {{- include "nautilus-mcp.podSecurityContext" . | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: setup
+          image: {{ include "nautilus-mcp.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - dist/apps/gateway/cli.js
+            {{- toYaml $k.args | nindent 12 }}
+          env:
+            {{- include "nautilus-mcp.configEnv" (list (pick .Values.config "NODE_ENV" "LOG_LEVEL" "KEYCLOAK_ISSUER") (pick .Values.gateway.config "PUBLIC_URL" "KEYCLOAK_GATEWAY_CLIENT_ID" "KEYCLOAK_SIGNER_CLIENT_ID") $k.config) | nindent 12 }}
+            {{- include "nautilus-mcp.secretEnv" $k.secrets | nindent 12 }}
+          resources:
+            {{- toYaml .Values.migrations.resources | nindent 12 }}
+          securityContext:
+            {{- include "nautilus-mcp.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            {{- if include "nautilus-mcp.hasSecrets" $k.secrets }}
+            - name: app-secrets
+              mountPath: /var/run/nautilus/secrets
+              readOnly: true
+            {{- end }}
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        {{- include "nautilus-mcp.secretVolume" $k.secrets | nindent 8 }}
+        - name: tmp
+          emptyDir: { sizeLimit: 32Mi }
+{{- end }}

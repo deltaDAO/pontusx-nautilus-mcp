@@ -1,0 +1,1345 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "nautilus-mcp values",
+  "type": "object",
+  "properties": {
+    "nameOverride": {
+      "type": "string"
+    },
+    "fullnameOverride": {
+      "type": "string"
+    },
+    "commonLabels": {
+      "type": "object"
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repository": {
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string",
+          "description": "sha256 digest",
+          "pattern": "^$|^sha256:[a-f0-9]{64}$"
+        },
+        "pullPolicy": {
+          "type": "string",
+          "enum": [
+            "Always",
+            "IfNotPresent",
+            "Never"
+          ]
+        }
+      },
+      "required": [
+        "repository"
+      ]
+    },
+    "imagePullSecrets": {
+      "type": "array"
+    },
+    "config": {
+      "type": "object",
+      "description": "Shared, non-secret configuration of both apps",
+      "additionalProperties": false,
+      "properties": {
+        "NODE_ENV": {
+          "type": "string",
+          "enum": [
+            "",
+            "development",
+            "production",
+            "test"
+          ]
+        },
+        "LOG_LEVEL": {
+          "type": "string",
+          "enum": [
+            "",
+            "fatal",
+            "error",
+            "warn",
+            "info",
+            "debug",
+            "trace"
+          ]
+        },
+        "KEYCLOAK_ISSUER": {
+          "type": "string",
+          "description": "Issuer URL of the existing Keycloak realm",
+          "pattern": "^$|^https?://"
+        },
+        "CHAIN_ID": {
+          "type": "string",
+          "description": "Chain id",
+          "pattern": "^$|^[0-9]+$"
+        },
+        "RPC_URL": {
+          "type": "string",
+          "description": "RPC URL without credentials; otherwise use secrets.RPC_URL",
+          "pattern": "^$|^https?://"
+        },
+        "ALLOW_INSECURE_HTTP": {
+          "type": "string",
+          "description": "Development only; rejected in production",
+          "enum": [
+            "",
+            "true",
+            "false",
+            "1",
+            "0"
+          ]
+        }
+      }
+    },
+    "gateway": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "replicaCount": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "config": {
+          "type": "object",
+          "description": "Non-secret gateway configuration (libs/config/schemas.ts). Secret keys are rejected here; use gateway.secrets.",
+          "additionalProperties": false,
+          "properties": {
+            "NODE_ENV": {
+              "type": "string",
+              "enum": [
+                "",
+                "development",
+                "production",
+                "test"
+              ]
+            },
+            "LOG_LEVEL": {
+              "type": "string",
+              "enum": [
+                "",
+                "fatal",
+                "error",
+                "warn",
+                "info",
+                "debug",
+                "trace"
+              ]
+            },
+            "KEYCLOAK_ISSUER": {
+              "type": "string",
+              "description": "Issuer URL of the existing Keycloak realm",
+              "pattern": "^$|^https?://"
+            },
+            "CHAIN_ID": {
+              "type": "string",
+              "description": "Chain id",
+              "pattern": "^$|^[0-9]+$"
+            },
+            "ALLOW_INSECURE_HTTP": {
+              "type": "string",
+              "description": "Development only; rejected in production",
+              "enum": [
+                "",
+                "true",
+                "false",
+                "1",
+                "0"
+              ]
+            },
+            "PORT": {
+              "type": "string",
+              "pattern": "^$|^[0-9]+$"
+            },
+            "PUBLIC_URL": {
+              "type": "string",
+              "description": "Public base URL of the gateway",
+              "pattern": "^$|^https?://"
+            },
+            "KEYCLOAK_GATEWAY_CLIENT_ID": {
+              "type": "string"
+            },
+            "KEYCLOAK_SIGNER_CLIENT_ID": {
+              "type": "string"
+            },
+            "VERIFICATION_RPC_URL": {
+              "type": "string",
+              "pattern": "^$|^https?://"
+            },
+            "OCEAN_NODE_URL": {
+              "type": "string",
+              "pattern": "^$|^https?://"
+            },
+            "TRUSTED_NODES": {
+              "type": "string",
+              "description": "Comma separated node URLs"
+            },
+            "REMOTE_STORE": {
+              "type": "string",
+              "enum": [
+                "",
+                "s3",
+                "ipfs"
+              ]
+            },
+            "S3_ENDPOINT": {
+              "type": "string"
+            },
+            "S3_REGION": {
+              "type": "string"
+            },
+            "S3_BUCKET": {
+              "type": "string"
+            },
+            "S3_FORCE_PATH_STYLE": {
+              "type": "string",
+              "enum": [
+                "",
+                "true",
+                "false",
+                "1",
+                "0"
+              ]
+            },
+            "IPFS_UPLOAD_URL": {
+              "type": "string"
+            },
+            "SIGNER_URL": {
+              "type": "string",
+              "description": "Defaults to the in-cluster signer",
+              "pattern": "^$|^https?://"
+            },
+            "WALTID_URL": {
+              "type": "string",
+              "description": "Defaults to the walt.id proxy",
+              "pattern": "^$|^https?://"
+            },
+            "WALTID_WALLET_ID": {
+              "type": "string"
+            },
+            "WALTID_DID": {
+              "type": "string"
+            },
+            "TRUSTED_VERIFIERS": {
+              "type": "string",
+              "description": "Comma separated hosts"
+            },
+            "GAIAX_TRUSTED_ISSUERS": {
+              "type": "string",
+              "description": "Comma separated issuer DIDs"
+            },
+            "GAIAX_CREDENTIAL_TYPES": {
+              "type": "string",
+              "description": "Comma separated credential types"
+            },
+            "NEXTCLOUD_URL": {
+              "type": "string",
+              "pattern": "^$|^https?://"
+            },
+            "NEXTCLOUD_USER": {
+              "type": "string"
+            },
+            "NEXTCLOUD_PUBLISH_FOLDER": {
+              "type": "string"
+            },
+            "NEXTCLOUD_INBOX_FOLDER": {
+              "type": "string"
+            },
+            "NEXTCLOUD_SHARE_DAYS": {
+              "type": "string",
+              "pattern": "^$|^[0-9]+$"
+            },
+            "SECRETS_BACKEND": {
+              "type": "string",
+              "enum": [
+                "",
+                "openbao",
+                "env"
+              ]
+            },
+            "BAO_ADDR": {
+              "type": "string",
+              "pattern": "^$|^https?://"
+            },
+            "BAO_AUTH": {
+              "type": "string",
+              "enum": [
+                "",
+                "kubernetes",
+                "token"
+              ]
+            },
+            "BAO_ROLE": {
+              "type": "string"
+            },
+            "BAO_KV_MOUNT": {
+              "type": "string"
+            },
+            "PAYMENT_TOKEN": {
+              "type": "string",
+              "pattern": "^$|^0x[0-9a-fA-F]{40}$"
+            },
+            "MAX_PER_ORDER": {
+              "type": "string",
+              "pattern": "^$|^[0-9]+(\\.[0-9]+)?$"
+            },
+            "MAX_PER_USER_DAY": {
+              "type": "string",
+              "pattern": "^$|^[0-9]+(\\.[0-9]+)?$"
+            },
+            "MAX_PER_WALLET_DAY": {
+              "type": "string",
+              "pattern": "^$|^[0-9]+(\\.[0-9]+)?$"
+            },
+            "MAX_PENDING_JOBS_PER_USER": {
+              "type": "string",
+              "pattern": "^$|^[0-9]+$"
+            },
+            "JOB_DEADLINE_MINUTES": {
+              "type": "string",
+              "pattern": "^$|^[0-9]+$"
+            }
+          }
+        },
+        "secrets": {
+          "type": "object",
+          "description": "Secret references, mounted as files (<NAME>_FILE)",
+          "propertyNames": {
+            "enum": [
+              "KEYCLOAK_GATEWAY_CLIENT_SECRET",
+              "KEYCLOAK_SIGNER_CLIENT_SECRET",
+              "SESSION_SECRET",
+              "DATABASE_URL",
+              "AUDIT_DATABASE_URL",
+              "AUDIT_READER_DATABASE_URL",
+              "NEXTCLOUD_APP_PASSWORD",
+              "S3_WRITE_ACCESS_KEY_ID",
+              "S3_WRITE_SECRET_ACCESS_KEY",
+              "S3_READ_ACCESS_KEY_ID",
+              "S3_READ_SECRET_ACCESS_KEY",
+              "RPC_URL",
+              "VERIFICATION_RPC_URL"
+            ]
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Existing Secret name"
+              },
+              "key": {
+                "type": "string",
+                "description": "Key in the Secret"
+              }
+            },
+            "required": [
+              "name",
+              "key"
+            ]
+          }
+        },
+        "extraEnv": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "not": {
+                  "enum": [
+                    "KEYCLOAK_GATEWAY_CLIENT_SECRET",
+                    "KEYCLOAK_SIGNER_CLIENT_SECRET",
+                    "SESSION_SECRET",
+                    "DATABASE_URL",
+                    "AUDIT_DATABASE_URL",
+                    "AUDIT_READER_DATABASE_URL",
+                    "NEXTCLOUD_APP_PASSWORD",
+                    "S3_WRITE_ACCESS_KEY_ID",
+                    "S3_WRITE_SECRET_ACCESS_KEY",
+                    "S3_READ_ACCESS_KEY_ID",
+                    "S3_READ_SECRET_ACCESS_KEY",
+                    "RPC_URL",
+                    "VERIFICATION_RPC_URL",
+                    "BAO_TOKEN"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "probes": {
+          "type": "object"
+        },
+        "resources": {
+          "type": "object"
+        },
+        "service": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string"
+            },
+            "port": {
+              "type": "integer"
+            }
+          }
+        },
+        "ingress": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "className": {
+              "type": "string"
+            },
+            "annotations": {
+              "type": "object"
+            },
+            "hosts": {
+              "type": "array"
+            },
+            "tls": {
+              "type": "array"
+            }
+          }
+        },
+        "autoscaling": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "minReplicas": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxReplicas": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "targetCPUUtilizationPercentage": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        },
+        "pdb": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "minAvailable": {}
+          }
+        },
+        "serviceAccount": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "annotations": {
+              "type": "object"
+            }
+          }
+        },
+        "podAnnotations": {
+          "type": "object"
+        },
+        "podLabels": {
+          "type": "object"
+        },
+        "nodeSelector": {
+          "type": "object"
+        },
+        "tolerations": {
+          "type": "array"
+        },
+        "affinity": {
+          "type": "object"
+        },
+        "topologySpreadConstraints": {
+          "type": "array"
+        },
+        "priorityClassName": {
+          "type": "string"
+        }
+      }
+    },
+    "signer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "config": {
+          "type": "object",
+          "description": "Non-secret signer configuration. LOCAL_PRIVATE_KEY, BAO_TOKEN and TLS paths are not accepted.",
+          "additionalProperties": false,
+          "properties": {
+            "NODE_ENV": {
+              "type": "string",
+              "enum": [
+                "",
+                "development",
+                "production",
+                "test"
+              ]
+            },
+            "LOG_LEVEL": {
+              "type": "string",
+              "enum": [
+                "",
+                "fatal",
+                "error",
+                "warn",
+                "info",
+                "debug",
+                "trace"
+              ]
+            },
+            "KEYCLOAK_ISSUER": {
+              "type": "string",
+              "description": "Issuer URL of the existing Keycloak realm",
+              "pattern": "^$|^https?://"
+            },
+            "CHAIN_ID": {
+              "type": "string",
+              "description": "Chain id",
+              "pattern": "^$|^[0-9]+$"
+            },
+            "ALLOW_INSECURE_HTTP": {
+              "type": "string",
+              "description": "Development only; rejected in production",
+              "enum": [
+                "",
+                "true",
+                "false",
+                "1",
+                "0"
+              ]
+            },
+            "PORT": {
+              "type": "string",
+              "pattern": "^$|^[0-9]+$"
+            },
+            "SIGNER_AUDIENCE": {
+              "type": "string"
+            },
+            "SIGNER_ALLOWED_CLIENTS": {
+              "type": "string",
+              "description": "Comma separated client ids (azp)"
+            },
+            "KEY_BACKEND": {
+              "type": "string",
+              "description": "Only openbao in Kubernetes; local keys are for compose development",
+              "enum": [
+                "",
+                "openbao"
+              ]
+            },
+            "BAO_ADDR": {
+              "type": "string",
+              "pattern": "^$|^https?://"
+            },
+            "BAO_AUTH": {
+              "type": "string",
+              "enum": [
+                "",
+                "kubernetes"
+              ]
+            },
+            "BAO_ROLE": {
+              "type": "string"
+            },
+            "BAO_SECP_MOUNT": {
+              "type": "string"
+            },
+            "WALLET_ADDRESS": {
+              "type": "string",
+              "description": "Wallet address generated in the key ceremony",
+              "pattern": "^$|^0x[0-9a-fA-F]{40}$"
+            },
+            "RECEIPT_TIMEOUT_SECONDS": {
+              "type": "string",
+              "pattern": "^$|^[0-9]+$"
+            }
+          }
+        },
+        "secrets": {
+          "type": "object",
+          "description": "Secret references, mounted as files (<NAME>_FILE)",
+          "propertyNames": {
+            "enum": [
+              "RPC_URL"
+            ]
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Existing Secret name"
+              },
+              "key": {
+                "type": "string",
+                "description": "Key in the Secret"
+              }
+            },
+            "required": [
+              "name",
+              "key"
+            ]
+          }
+        },
+        "policy": {
+          "type": "object",
+          "description": "Transaction policy (JSON)"
+        },
+        "existingPolicyConfigMap": {
+          "type": "string"
+        },
+        "extraEnv": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "not": {
+                  "enum": [
+                    "LOCAL_PRIVATE_KEY",
+                    "BAO_TOKEN",
+                    "RPC_URL",
+                    "KEY_BACKEND"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "probes": {
+          "type": "object"
+        },
+        "resources": {
+          "type": "object"
+        },
+        "service": {
+          "type": "object",
+          "properties": {
+            "port": {
+              "type": "integer"
+            }
+          }
+        },
+        "serviceAccount": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "annotations": {
+              "type": "object"
+            }
+          }
+        },
+        "podAnnotations": {
+          "type": "object"
+        },
+        "podLabels": {
+          "type": "object"
+        },
+        "nodeSelector": {
+          "type": "object"
+        },
+        "tolerations": {
+          "type": "array"
+        },
+        "affinity": {
+          "type": "object"
+        },
+        "topologySpreadConstraints": {
+          "type": "array"
+        },
+        "priorityClassName": {
+          "type": "string"
+        }
+      }
+    },
+    "openbaoAuth": {
+      "type": "object",
+      "properties": {
+        "tokenAudience": {
+          "type": "string"
+        },
+        "tokenExpirationSeconds": {
+          "type": "integer",
+          "minimum": 600
+        }
+      }
+    },
+    "existingOpenBao": {
+      "type": "object",
+      "properties": {
+        "address": {
+          "type": "string",
+          "pattern": "^$|^https?://"
+        },
+        "caSecret": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            }
+          }
+        },
+        "networkPeer": {
+          "type": "object",
+          "properties": {
+            "cidrs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "except": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "namespaceSelector": {
+              "type": "object"
+            },
+            "podSelector": {
+              "type": "object"
+            },
+            "port": {
+              "type": "integer"
+            },
+            "ports": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      }
+    },
+    "tls": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "certManager": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "issuerRef": {
+              "type": "object"
+            },
+            "duration": {
+              "type": "string"
+            },
+            "renewBefore": {
+              "type": "string"
+            }
+          }
+        },
+        "signer": {
+          "type": "object",
+          "properties": {
+            "existingSecret": {
+              "type": "string"
+            }
+          }
+        },
+        "gatewayClient": {
+          "type": "object",
+          "properties": {
+            "existingSecret": {
+              "type": "string"
+            }
+          }
+        },
+        "waltidProxy": {
+          "type": "object",
+          "properties": {
+            "existingSecret": {
+              "type": "string"
+            }
+          }
+        },
+        "openbao": {
+          "type": "object",
+          "properties": {
+            "existingSecret": {
+              "type": "string"
+            },
+            "secretName": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "waltidProxy": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "image": {
+          "type": "object",
+          "properties": {
+            "repository": {
+              "type": "string"
+            },
+            "tag": {
+              "type": "string"
+            },
+            "digest": {
+              "type": "string",
+              "description": "sha256 digest",
+              "pattern": "^$|^sha256:[a-f0-9]{64}$"
+            },
+            "pullPolicy": {
+              "type": "string"
+            }
+          }
+        },
+        "replicaCount": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "port": {
+          "type": "integer"
+        },
+        "upstream": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string",
+              "pattern": "^$|^https?://"
+            },
+            "caSecret": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "verifyClient": {
+          "type": "boolean"
+        },
+        "clientMaxBodySize": {
+          "type": "string"
+        },
+        "resources": {
+          "type": "object"
+        },
+        "podAnnotations": {
+          "type": "object"
+        },
+        "nodeSelector": {
+          "type": "object"
+        },
+        "tolerations": {
+          "type": "array"
+        },
+        "affinity": {
+          "type": "object"
+        }
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "dns": {
+          "type": "object",
+          "properties": {
+            "cidrs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "except": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "namespaceSelector": {
+              "type": "object"
+            },
+            "podSelector": {
+              "type": "object"
+            },
+            "port": {
+              "type": "integer"
+            },
+            "ports": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "ingressController": {
+          "type": "object",
+          "properties": {
+            "cidrs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "except": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "namespaceSelector": {
+              "type": "object"
+            },
+            "podSelector": {
+              "type": "object"
+            },
+            "port": {
+              "type": "integer"
+            },
+            "ports": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "externalEgress": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "cidrs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "except": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "ports": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "postgres": {
+          "type": "object",
+          "properties": {
+            "cidrs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "except": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "namespaceSelector": {
+              "type": "object"
+            },
+            "podSelector": {
+              "type": "object"
+            },
+            "port": {
+              "type": "integer"
+            },
+            "ports": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "rpc": {
+          "type": "object",
+          "properties": {
+            "cidrs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "except": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "namespaceSelector": {
+              "type": "object"
+            },
+            "podSelector": {
+              "type": "object"
+            },
+            "port": {
+              "type": "integer"
+            },
+            "ports": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "keycloak": {
+          "type": "object",
+          "properties": {
+            "cidrs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "except": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "namespaceSelector": {
+              "type": "object"
+            },
+            "podSelector": {
+              "type": "object"
+            },
+            "port": {
+              "type": "integer"
+            },
+            "ports": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "waltid": {
+          "type": "object",
+          "properties": {
+            "cidrs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "except": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "namespaceSelector": {
+              "type": "object"
+            },
+            "podSelector": {
+              "type": "object"
+            },
+            "port": {
+              "type": "integer"
+            },
+            "ports": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "openbao": {
+          "type": "object",
+          "properties": {
+            "operatorPeers": {
+              "type": "array"
+            },
+            "kubeApiServer": {
+              "type": "object",
+              "properties": {
+                "cidrs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "except": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "namespaceSelector": {
+                  "type": "object"
+                },
+                "podSelector": {
+                  "type": "object"
+                },
+                "port": {
+                  "type": "integer"
+                },
+                "ports": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  }
+                }
+              }
+            },
+            "kmsEgress": {
+              "type": "object",
+              "properties": {
+                "cidrs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "except": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "namespaceSelector": {
+                  "type": "object"
+                },
+                "podSelector": {
+                  "type": "object"
+                },
+                "port": {
+                  "type": "integer"
+                },
+                "ports": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "extraGatewayIngress": {
+          "type": "array"
+        },
+        "extraGatewayEgress": {
+          "type": "array"
+        },
+        "extraSignerEgress": {
+          "type": "array"
+        }
+      }
+    },
+    "migrations": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "databaseUrlSecret": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            }
+          }
+        },
+        "backoffLimit": {
+          "type": "integer"
+        },
+        "activeDeadlineSeconds": {
+          "type": "integer"
+        },
+        "resources": {
+          "type": "object"
+        }
+      }
+    },
+    "keycloakSetup": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "config": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "secrets": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Existing Secret name"
+              },
+              "key": {
+                "type": "string",
+                "description": "Key in the Secret"
+              }
+            },
+            "required": [
+              "name",
+              "key"
+            ]
+          }
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "backoffLimit": {
+          "type": "integer"
+        },
+        "activeDeadlineSeconds": {
+          "type": "integer"
+        }
+      }
+    },
+    "tests": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "postgresql": {
+      "type": "object",
+      "properties": {
+        "cnpg": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "instances": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "imageName": {
+              "type": "string",
+              "description": "Pinned by digest",
+              "pattern": "@sha256:[a-f0-9]{64}$"
+            },
+            "database": {
+              "type": "string"
+            },
+            "owner": {
+              "type": "string"
+            },
+            "storage": {
+              "type": "object",
+              "properties": {
+                "size": {
+                  "type": "string"
+                },
+                "storageClass": {
+                  "type": "string"
+                }
+              }
+            },
+            "managedRoles": {
+              "type": "object",
+              "propertyNames": {
+                "enum": [
+                  "nautilus_app",
+                  "audit_writer",
+                  "audit_reader"
+                ]
+              },
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "passwordSecret": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "resources": {
+              "type": "object"
+            }
+          }
+        }
+      }
+    },
+    "openbao": {
+      "type": "object",
+      "description": "Values of the official openbao subchart",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "global": {
+      "type": "object"
+    }
+  }
+}

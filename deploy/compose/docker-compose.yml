@@ -1,0 +1,345 @@
+# nautilus-mcp development stack. NOT for production: use the Helm chart.
+#
+#   cp .env.example .env        # fill in the REPLACE values (see the comments there)
+#   ./init-secrets.sh           # writes ./secrets/* (git-ignored) from .env
+#   docker compose up -d --build
+#   open http://localhost:3000  (gateway), http://keycloak.localhost:8080 (Keycloak)
+#
+# What runs here:
+#   postgres, migrate (one-shot), db-roles (one-shot)
+#   openbao (dev mode, in memory) + plugin (one-shot copy, sha256-checked) + openbao-setup (one-shot)
+#   keycloak (dev, realm "nautilus" with one test user per role)
+#   nextcloud (dev; group folders are a manual step, see README)
+#   wallet-api (walt.id, OE build) behind waltid-proxy (the route allowlist). In production
+#     both are hosted by the vendor; here they stand in for the hosted wallet.
+#   signer (KEY_BACKEND=local by default; openbao optional), gateway
+# ocean-node and policy-server: an external testnet node via OCEAN_NODE_URL (see .env).
+#
+# Networks mirror the Kubernetes NetworkPolicies where compose can: the gateway is not on
+# the walt.id network (only the proxy is), and OpenBao and Postgres are on internal networks.
+# Every image is pinned by digest. Secrets reach the apps as files (*_FILE).
+
+name: nautilus-mcp
+
+x-node-security: &node-security
+  read_only: true
+  user: "65532:65532"
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: [/tmp]
+
+services:
+  # --------------------------------------------------------------------- database
+  postgres:
+    image: postgres:17.11-alpine3.24@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b
+    environment:
+      POSTGRES_DB: nautilus_mcp
+      POSTGRES_USER: nautilus
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_owner_password
+    volumes:
+      - ./secrets/db_owner_password:/run/secrets/db_owner_password:ro
+      - postgres-data:/var/lib/postgresql/data
+    networks: [db]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U nautilus -d nautilus_mcp]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    image: nautilus-mcp:dev
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    <<: *node-security
+    command: [dist/apps/gateway/cli.js, migrate]
+    environment:
+      NODE_ENV: development
+      DATABASE_URL_FILE: /run/secrets/db_owner_url
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [db]
+    restart: "no"
+    volumes:
+      - ./secrets/db_owner_url:/run/secrets/db_owner_url:ro
+
+  db-roles:
+    image: postgres:17.11-alpine3.24@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b
+    entrypoint: [/bin/sh, /scripts/db-roles.sh]
+    volumes:
+      - ./secrets/db_owner_url:/run/secrets/db_owner_url:ro
+      - ./secrets/db_app_password:/run/secrets/db_app_password:ro
+      - ./secrets/db_audit_writer_password:/run/secrets/db_audit_writer_password:ro
+      - ./secrets/db_audit_reader_password:/run/secrets/db_audit_reader_password:ro
+      - ./db-roles.sh:/scripts/db-roles.sh:ro
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    networks: [db]
+    restart: "no"
+
+  # ---------------------------------------------------------------------- OpenBao
+  openbao-plugin:
+    # Builds openbao-plugin-secp256k1 (our maintained fork, checked out next to this repo)
+    # and copies it into the plugin volume after checking its sha256 against
+    # OPENBAO_PLUGIN_SHA256.
+    image: nautilus-mcp-openbao-plugin:dev
+    build:
+      context: ../openbao/plugin
+      additional_contexts:
+        plugin-src: ${OPENBAO_PLUGIN_SRC:-../../../openbao-plugin-secp256k1}
+    environment:
+      EXPECTED_SHA256: ${OPENBAO_PLUGIN_SHA256:?set OPENBAO_PLUGIN_SHA256 in .env}
+      TARGET_DIR: /openbao/plugins
+    volumes:
+      - bao-plugins:/openbao/plugins
+    network_mode: none
+    restart: "no"
+
+  openbao:
+    image: openbao/openbao:2.6.4@sha256:cf2340fc9a22cb9358ca0defd1f39b65673836bd23fe2bb8984a07e11fe13ef4
+    # Dev mode: in memory, unsealed, HTTP. The dev root token is used only by openbao-setup.
+    command:
+      - server
+      - -dev
+      - -dev-listen-address=0.0.0.0:8200
+      - -dev-plugin-dir=/openbao/plugins
+      - -dev-no-store-token
+      - -config=/etc/openbao/dev.hcl
+    environment:
+      BAO_DEV_ROOT_TOKEN_ID: ${BAO_DEV_ROOT_TOKEN:?set BAO_DEV_ROOT_TOKEN in .env}
+      SKIP_SETCAP: "true"
+    volumes:
+      - bao-plugins:/openbao/plugins:ro
+      - ./openbao-dev.hcl:/etc/openbao/dev.hcl:ro
+    depends_on:
+      openbao-plugin: { condition: service_completed_successfully }
+    networks: [bao]
+    ports:
+      - 127.0.0.1:8200:8200
+    healthcheck:
+      test: [CMD-SHELL, BAO_ADDR=http://127.0.0.1:8200 bao status >/dev/null]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  openbao-setup:
+    image: openbao/openbao:2.6.4@sha256:cf2340fc9a22cb9358ca0defd1f39b65673836bd23fe2bb8984a07e11fe13ef4
+    entrypoint: [/bin/sh, /deploy/compose/openbao-dev-setup.sh]
+    # Root only to write into the fresh token volumes; it holds no listener and exits.
+    user: "0:0"
+    environment:
+      BAO_ADDR: http://openbao:8200
+      BAO_TOKEN: ${BAO_DEV_ROOT_TOKEN}
+      PLUGIN_SHA256: ${OPENBAO_PLUGIN_SHA256}
+    volumes:
+      - ../openbao:/deploy/openbao:ro
+      - ./openbao-dev-setup.sh:/deploy/compose/openbao-dev-setup.sh:ro
+      - bao-gateway-token:/tokens/gateway
+      - bao-signer-token:/tokens/signer
+    depends_on:
+      openbao: { condition: service_healthy }
+    networks: [bao]
+    restart: "no"
+
+  # --------------------------------------------------------------------- Keycloak
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.0@sha256:27b3230fbabb8c9ff3c66c864cf09dcd8a41aca82e5100679d109ef0eeb05741
+    command: [start-dev, --import-realm, --http-port=8080]
+    environment:
+      KC_HOSTNAME: http://keycloak.localhost:8080
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_ADMIN_USER:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:?set KC_ADMIN_PASSWORD in .env}
+      KC_HEALTH_ENABLED: "true"
+      # Placeholders in the imported realm (deploy/compose/keycloak/nautilus-realm.json).
+      KC_GATEWAY_CLIENT_SECRET: ${KC_GATEWAY_CLIENT_SECRET:?set KC_GATEWAY_CLIENT_SECRET in .env}
+      KC_SIGNER_CLIENT_SECRET: ${KC_SIGNER_CLIENT_SECRET:?set KC_SIGNER_CLIENT_SECRET in .env}
+      KC_TEST_USER_PASSWORD: ${KC_TEST_USER_PASSWORD:?set KC_TEST_USER_PASSWORD in .env}
+    volumes:
+      - ./keycloak/nautilus-realm.json:/opt/keycloak/data/import/nautilus-realm.json:ro
+    networks:
+      public:
+        # Browser and containers use the same issuer URL (*.localhost resolves to 127.0.0.1).
+        aliases: [keycloak.localhost]
+    ports:
+      - 127.0.0.1:8080:8080
+
+  # -------------------------------------------------------------------- Nextcloud
+  nextcloud:
+    # AGPL; the customer's own installation in production. Not bundled, dev only.
+    image: nextcloud:33.0.10-apache@sha256:5ded1127972ea84c29792215f0621c71929ed315cc47be946b489c7a1c1ad305
+    environment:
+      SQLITE_DATABASE: nextcloud
+      NEXTCLOUD_ADMIN_USER: ${NEXTCLOUD_ADMIN_USER:-admin}
+      NEXTCLOUD_ADMIN_PASSWORD_FILE: /run/secrets/nextcloud_admin_password
+      NEXTCLOUD_TRUSTED_DOMAINS: nextcloud localhost nextcloud.localhost
+    volumes:
+      - ./secrets/nextcloud_admin_password:/run/secrets/nextcloud_admin_password:ro
+      - nextcloud-data:/var/www/html
+    networks: [public]
+    ports:
+      - 127.0.0.1:8081:80
+
+  # ---------------------------------------------------------------------- walt.id
+  waltid-init:
+    image: node:22.23.4-bookworm-slim@sha256:4b150b48b4116e2a22f2c39cc27025fbf4f153e2078fd3b14d159fdb5c7279da
+    command: [node, /init/init.mjs, /init/config, /config]
+    volumes:
+      - ./waltid:/init:ro
+      - waltid-config:/config
+    network_mode: none
+    restart: "no"
+
+  wallet-api:
+    # The OE fork's build (routes checked for the proxy allowlist).
+    image: waltid/wallet-api:gaiax-0.1.1-OE@sha256:5be530c50b76c78b1cf7141f6bae6a1953c7ac98b27b7e755b86733831f5c694
+    volumes:
+      - waltid-config:/waltid-wallet-api/config:ro
+      - waltid-data:/waltid-wallet-api/data
+    depends_on:
+      waltid-init: { condition: service_completed_successfully }
+    # Only on the walt.id network: the gateway cannot reach it, only the proxy can.
+    networks: [waltid]
+
+  waltid-proxy:
+    image: nginxinc/nginx-unprivileged:1.31.7-alpine3.24@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
+    command: [nginx, -g, daemon off;]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    volumes:
+      - ./waltid/proxy-nginx.conf:/etc/nginx/nginx.conf:ro
+      - ../../charts/nautilus-mcp/files/waltid-proxy/allowlist.conf:/etc/nginx/waltid/allowlist.conf:ro
+      - ./waltid/proxy-upstream.conf:/etc/nginx/waltid/upstream.conf:ro
+    depends_on: [wallet-api]
+    networks: [waltid, waltid-proxy]
+
+  # ------------------------------------------------------------------ nautilus-mcp
+  signer:
+    image: nautilus-mcp:dev
+    pull_policy: never   # built by the migrate service
+    <<: *node-security
+    command: [dist/apps/signer/main.js]
+    environment:
+      NODE_ENV: development
+      ALLOW_INSECURE_HTTP: "true"
+      PORT: "3001"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      KEYCLOAK_ISSUER: http://keycloak.localhost:8080/realms/nautilus
+      SIGNER_AUDIENCE: nautilus-signer
+      SIGNER_ALLOWED_CLIENTS: nautilus-signer-caller
+      CHAIN_ID: ${CHAIN_ID:?set CHAIN_ID in .env}
+      RPC_URL_FILE: /run/secrets/rpc_url
+      # local: a development key from .env (refused in production).
+      # openbao: the key generated inside OpenBao by openbao-setup; then also set
+      #   WALLET_ADDRESS_FILE: /run/bao/wallet-address
+      KEY_BACKEND: ${SIGNER_KEY_BACKEND:-local}
+      LOCAL_PRIVATE_KEY_FILE: /run/secrets/signer_local_private_key
+      BAO_ADDR: http://openbao:8200
+      BAO_AUTH: token
+      BAO_TOKEN_FILE: /run/bao/token
+      BAO_SECP_MOUNT: secp
+    volumes:
+      - ./secrets/rpc_url:/run/secrets/rpc_url:ro
+      - ./secrets/signer_local_private_key:/run/secrets/signer_local_private_key:ro
+      - bao-signer-token:/run/bao:ro
+    depends_on:
+      openbao-setup: { condition: service_completed_successfully }
+      keycloak: { condition: service_started }
+    networks: [public, bao]
+
+  gateway:
+    image: nautilus-mcp:dev
+    pull_policy: never   # built by the migrate service
+    <<: *node-security
+    command: [dist/apps/gateway/main.js]
+    environment:
+      NODE_ENV: development
+      ALLOW_INSECURE_HTTP: "true"
+      PORT: "3000"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      PUBLIC_URL: http://localhost:3000
+      KEYCLOAK_ISSUER: http://keycloak.localhost:8080/realms/nautilus
+      KEYCLOAK_GATEWAY_CLIENT_ID: nautilus-mcp-gateway
+      KEYCLOAK_GATEWAY_CLIENT_SECRET_FILE: /run/secrets/kc_gateway_client_secret
+      KEYCLOAK_SIGNER_CLIENT_ID: nautilus-signer-caller
+      KEYCLOAK_SIGNER_CLIENT_SECRET_FILE: /run/secrets/kc_signer_client_secret
+      SESSION_SECRET_FILE: /run/secrets/session_secret
+      DATABASE_URL_FILE: /run/secrets/db_app_url
+      AUDIT_DATABASE_URL_FILE: /run/secrets/db_audit_writer_url
+      AUDIT_READER_DATABASE_URL_FILE: /run/secrets/db_audit_reader_url
+      CHAIN_ID: ${CHAIN_ID}
+      RPC_URL_FILE: /run/secrets/rpc_url
+      OCEAN_NODE_URL: ${OCEAN_NODE_URL:?set OCEAN_NODE_URL in .env}
+      TRUSTED_NODES: ${TRUSTED_NODES:-}
+      REMOTE_STORE: ${REMOTE_STORE:-ipfs}
+      IPFS_UPLOAD_URL: ${IPFS_UPLOAD_URL:-}
+      SIGNER_URL: http://signer:3001
+      WALTID_URL: http://waltid-proxy:8080
+      WALTID_WALLET_ID: ${WALTID_WALLET_ID:-}
+      TRUSTED_VERIFIERS: ${TRUSTED_VERIFIERS:-}
+      GAIAX_TRUSTED_ISSUERS: ${GAIAX_TRUSTED_ISSUERS:-}
+      NEXTCLOUD_URL: http://nextcloud
+      NEXTCLOUD_USER: ocean-publisher
+      NEXTCLOUD_APP_PASSWORD_FILE: /run/secrets/nextcloud_app_password
+      SECRETS_BACKEND: openbao
+      BAO_ADDR: http://openbao:8200
+      BAO_AUTH: token
+      BAO_TOKEN_FILE: /run/bao/token
+      BAO_KV_MOUNT: nautilus-secrets
+      MAX_PER_ORDER: ${MAX_PER_ORDER:-0}
+      MAX_PER_USER_DAY: ${MAX_PER_USER_DAY:-0}
+      MAX_PER_WALLET_DAY: ${MAX_PER_WALLET_DAY:-0}
+    volumes:
+      - ./secrets/kc_gateway_client_secret:/run/secrets/kc_gateway_client_secret:ro
+      - ./secrets/kc_signer_client_secret:/run/secrets/kc_signer_client_secret:ro
+      - ./secrets/session_secret:/run/secrets/session_secret:ro
+      - ./secrets/db_app_url:/run/secrets/db_app_url:ro
+      - ./secrets/db_audit_writer_url:/run/secrets/db_audit_writer_url:ro
+      - ./secrets/db_audit_reader_url:/run/secrets/db_audit_reader_url:ro
+      - ./secrets/rpc_url:/run/secrets/rpc_url:ro
+      - ./secrets/nextcloud_app_password:/run/secrets/nextcloud_app_password:ro
+      - bao-gateway-token:/run/bao:ro
+    depends_on:
+      db-roles: { condition: service_completed_successfully }
+      openbao-setup: { condition: service_completed_successfully }
+      signer: { condition: service_started }
+      waltid-proxy: { condition: service_started }
+      keycloak: { condition: service_started }
+    # Not on the `waltid` network: walt.id only through waltid-proxy.
+    networks: [public, db, bao, waltid-proxy]
+    ports:
+      - 127.0.0.1:3000:3000
+
+  # Optional local ocean-node (Apache-2.0, unmodified upstream image). By default the stack
+  # uses an external testnet node (OCEAN_NODE_URL). Uncomment and pin the digest to use it.
+  # ocean-node:
+  #   image: oceanprotocol/ocean-node:<version>@sha256:<digest>
+  #   environment:
+  #     PRIVATE_KEY_FILE: /run/secrets/ocean_node_private_key   # a separate node key, never the org wallet
+  #     RPCS: '{"<chainId>": {"rpc": "<rpc url>", "chainId": <chainId>, "network": "<name>"}}'
+  #     HTTP_API_PORT: "8000"
+  #   networks: [public]
+  #   ports: [127.0.0.1:8000:8000]
+
+networks:
+  public: {}
+  db:
+    internal: true
+  bao:
+    internal: true
+  waltid: {}
+  waltid-proxy:
+    internal: true
+
+volumes:
+  postgres-data: {}
+  bao-plugins: {}
+  bao-gateway-token: {}
+  bao-signer-token: {}
+  nextcloud-data: {}
+  waltid-config: {}
+  waltid-data: {}
+
+# Secrets come from .env (development values only) and are mounted as files under
+# /run/secrets/. Production uses Kubernetes Secrets (Helm chart).

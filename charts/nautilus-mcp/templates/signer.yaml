@@ -1,0 +1,176 @@
+{{- $fullname := include "nautilus-mcp.fullname" . -}}
+{{- $computed := include "nautilus-mcp.signerComputed" . | fromYaml -}}
+{{- $port := .Values.signer.config.PORT | default 3001 | int -}}
+# The signer's own ServiceAccount. OpenBao's Kubernetes auth binds the signing role
+# (deploy/openbao/policies/signer.hcl) to exactly this ServiceAccount and namespace.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "nautilus-mcp.signerSA" . }}
+  labels:
+    {{- include "nautilus-mcp.componentLabels" (list . "signer") | nindent 4 }}
+  {{- with .Values.signer.serviceAccount.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+automountServiceAccountToken: false
+{{- if .Values.signer.policy }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fullname }}-signer-policy
+  labels:
+    {{- include "nautilus-mcp.componentLabels" (list . "signer") | nindent 4 }}
+data:
+  policy.json: |
+    {{- toPrettyJson .Values.signer.policy | nindent 4 }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-signer
+  labels:
+    {{- include "nautilus-mcp.componentLabels" (list . "signer") | nindent 4 }}
+spec:
+  # Exactly one signer: it owns the wallet's nonces. Recreate guarantees that two signer
+  # pods never run at the same time during a rollout.
+  replicas: 1
+  revisionHistoryLimit: 5
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "nautilus-mcp.componentSelector" (list . "signer") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "nautilus-mcp.componentLabels" (list . "signer") | nindent 8 }}
+        {{- include "nautilus-mcp.netRole" "signer" | nindent 8 }}
+        {{- with .Values.signer.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/config: {{ list $computed .Values.config .Values.signer.config .Values.signer.policy | toJson | sha256sum }}
+        {{- with .Values.signer.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "nautilus-mcp.signerSA" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        {{- include "nautilus-mcp.podSecurityContext" . | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.signer.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      # Long enough for an in-flight transaction to get its receipt.
+      terminationGracePeriodSeconds: {{ add (.Values.signer.config.RECEIPT_TIMEOUT_SECONDS | default 180 | int) 20 }}
+      containers:
+        - name: signer
+          image: {{ include "nautilus-mcp.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["dist/apps/signer/main.js"]
+          ports:
+            - name: https
+              containerPort: {{ $port }}
+              protocol: TCP
+          env:
+            {{- include "nautilus-mcp.configEnv" (list $computed (pick .Values.config "NODE_ENV" "LOG_LEVEL" "KEYCLOAK_ISSUER" "CHAIN_ID" "RPC_URL" "ALLOW_INSECURE_HTTP") .Values.signer.config) | nindent 12 }}
+            {{- include "nautilus-mcp.secretEnv" .Values.signer.secrets | nindent 12 }}
+            {{- with .Values.signer.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          livenessProbe:
+            tcpSocket: { port: https }
+            initialDelaySeconds: {{ .Values.signer.probes.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.signer.probes.liveness.periodSeconds }}
+            failureThreshold: {{ .Values.signer.probes.liveness.failureThreshold }}
+          readinessProbe:
+            tcpSocket: { port: https }
+            initialDelaySeconds: {{ .Values.signer.probes.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.signer.probes.readiness.periodSeconds }}
+            failureThreshold: {{ .Values.signer.probes.readiness.failureThreshold }}
+          resources:
+            {{- toYaml .Values.signer.resources | nindent 12 }}
+          securityContext:
+            {{- include "nautilus-mcp.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            {{- if include "nautilus-mcp.hasSecrets" .Values.signer.secrets }}
+            - name: app-secrets
+              mountPath: /var/run/nautilus/secrets
+              readOnly: true
+            {{- end }}
+            {{- if .Values.tls.enabled }}
+            - name: server-tls
+              mountPath: /var/run/nautilus/tls/server
+              readOnly: true
+            {{- end }}
+            {{- if include "nautilus-mcp.hasBaoCa" . }}
+            - name: openbao-ca
+              mountPath: /var/run/nautilus/tls/openbao-ca
+              readOnly: true
+            {{- end }}
+            {{- if or .Values.signer.policy .Values.signer.existingPolicyConfigMap }}
+            - name: policy
+              mountPath: /etc/nautilus/policy
+              readOnly: true
+            {{- end }}
+            - name: bao-sa-token
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        {{- include "nautilus-mcp.secretVolume" .Values.signer.secrets | nindent 8 }}
+        {{- if .Values.tls.enabled }}
+        - name: server-tls
+          secret:
+            secretName: {{ include "nautilus-mcp.tlsSecret" (list . "signer") }}
+            defaultMode: 0440
+        {{- end }}
+        {{- include "nautilus-mcp.baoCaVolume" . | nindent 8 }}
+        {{- if or .Values.signer.policy .Values.signer.existingPolicyConfigMap }}
+        - name: policy
+          configMap:
+            name: {{ default (printf "%s-signer-policy" $fullname) .Values.signer.existingPolicyConfigMap }}
+            items: [{ key: policy.json, path: policy.json }]
+        {{- end }}
+        {{- include "nautilus-mcp.baoTokenVolume" . | nindent 8 }}
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+      {{- with .Values.signer.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.signer.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.signer.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+# ClusterIP only, no Ingress. Reachable only from gateway pods (NetworkPolicy) and only
+# with a client certificate (mTLS).
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-signer
+  labels:
+    {{- include "nautilus-mcp.componentLabels" (list . "signer") | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "nautilus-mcp.componentSelector" (list . "signer") | nindent 4 }}
+  ports:
+    - name: https
+      port: {{ .Values.signer.service.port }}
+      targetPort: https
+      protocol: TCP

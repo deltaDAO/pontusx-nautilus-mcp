@@ -1,0 +1,287 @@
+# Security gate G1: runs on every pull request and on main.
+#
+# Supply chain of this workflow itself:
+# - Every action is pinned by commit SHA (comment = the tag it was resolved from).
+# - Every container image is pinned by digest.
+# - pnpm comes from corepack at the exact version in package.json; the install uses the
+#   settings in pnpm-workspace.yaml (minimumReleaseAge, trustPolicy, strictDepBuilds),
+#   and a step fails if they are weakened.
+# - Tokens are read-only; nothing here publishes.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "22.23.4"
+  PNPM_VERSION: "12.15.0"
+  HELM_IMAGE: alpine/helm:3.22.0@sha256:70ed3f7b02ab2eee12aa520ad6870305db8a82516b07aff62f5656c657a26e2a
+  KUBE_LINTER_IMAGE: stackrox/kube-linter:v0.8.3@sha256:f2bfce7879206d32f69ab6572c376f916643f54ca291ac38cf7d01ef591ff3f9
+  TRIVY_IMAGE: aquasec/trivy:0.76.0@sha256:2416d1f74045b57274df1a340eee6b510cacd73c66a6ccb8da092b117eb7d222
+  GITLEAKS_IMAGE: zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+  SEMGREP_IMAGE: semgrep/semgrep:1.181.0@sha256:81474464c1f07483ba0682a44787fd93c91397419762a04abe2bafaae396304b
+  OSV_IMAGE: ghcr.io/google/osv-scanner:v2.7.0@sha256:4f3b7e2c64b9d38a5febc5a7e4a3dfef1d1362f726dea7a2ef4762b46469fcd0
+
+jobs:
+  # ------------------------------------------------------------------------------------
+  build-test:
+    name: install, typecheck, build, test, drizzle-kit check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Supply-chain settings are not weakened
+        run: |
+          set -eu
+          f=pnpm-workspace.yaml
+          grep -Eq '^minimumReleaseAge:[[:space:]]*([0-9]+)' "$f"
+          age="$(sed -nE 's/^minimumReleaseAge:[[:space:]]*([0-9]+).*/\1/p' "$f")"
+          [ "$age" -ge 4320 ] || { echo "minimumReleaseAge must be >= 4320 (3 days), is $age"; exit 1; }
+          grep -Eq '^minimumReleaseAgeStrict:[[:space:]]*true' "$f"
+          grep -Eq '^trustPolicy:[[:space:]]*no-downgrade' "$f"
+          grep -Eq '^strictDepBuilds:[[:space:]]*true' "$f"
+          grep -Eq '^blockExoticSubdeps:[[:space:]]*true' "$f"
+          grep -q '"packageManager": "pnpm@${{ env.PNPM_VERSION }}"' package.json
+
+      - name: Enable pnpm ${{ env.PNPM_VERSION }} (corepack)
+        run: corepack enable && corepack prepare "pnpm@${PNPM_VERSION}" --activate
+
+      - name: Install (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - run: pnpm typecheck
+      - run: pnpm build
+      - run: pnpm test
+
+      - name: drizzle-kit check (committed migrations are consistent)
+        run: pnpm db:check
+
+      - name: THIRD_PARTY_NOTICES.md is up to date
+        run: |
+          node scripts/third-party-notices.mjs --output /tmp/THIRD_PARTY_NOTICES.md
+          diff -u THIRD_PARTY_NOTICES.md /tmp/THIRD_PARTY_NOTICES.md || {
+            echo "Run: node scripts/third-party-notices.mjs"; exit 1; }
+
+      - name: pnpm audit (production dependencies)
+        run: pnpm audit --prod --audit-level moderate
+
+  # ------------------------------------------------------------------------------------
+  osv:
+    name: OSV scan of the lockfile
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker run --rm -v "$PWD:/src:ro" "$OSV_IMAGE" scan source --lockfile /src/pnpm-lock.yaml
+
+  # ------------------------------------------------------------------------------------
+  semgrep:
+    name: Semgrep (SAST)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: semgrep scan
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src -e SEMGREP_SEND_METRICS=off "$SEMGREP_IMAGE" \
+            semgrep scan --error --metrics=off \
+              --config p/typescript --config p/nodejs --config p/jwt --config p/secrets \
+              --config p/dockerfile --config p/kubernetes \
+              --exclude node_modules --exclude dist
+
+  # ------------------------------------------------------------------------------------
+  gitleaks:
+    name: gitleaks (full history)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: docker run --rm -v "$PWD:/repo:ro" "$GITLEAKS_IMAGE" git --redact --verbose --exit-code 1 /repo
+
+  # ------------------------------------------------------------------------------------
+  pinned-digests:
+    name: images pinned by digest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Dockerfiles, compose, chart values and workflows reference images by digest
+        run: |
+          set -eu
+          fail=0
+          # Dockerfiles: every FROM is an ARG whose default carries a digest, or a stage name.
+          for f in Dockerfile deploy/openbao/plugin/Dockerfile; do
+            if grep -E '^ARG [A-Z_]*IMAGE=' "$f" | grep -v '@sha256:[a-f0-9]\{64\}'; then echo "::error file=$f::unpinned base image"; fail=1; fi
+          done
+          # compose: every image is a local dev build or pinned.
+          if grep -nE '^\s+image:' deploy/compose/docker-compose.yml | grep -vE '@sha256:[a-f0-9]{64}|nautilus-mcp(-openbao-plugin)?:dev'; then
+            echo "::error file=deploy/compose/docker-compose.yml::unpinned image"; fail=1; fi
+          # this workflow: actions by SHA, images by digest.
+          if grep -nE '^\s+- uses: ' .github/workflows/*.yml | grep -vE '@[0-9a-f]{40}'; then echo "::error::action not pinned by SHA"; fail=1; fi
+          if grep -nE '_IMAGE: ' .github/workflows/ci.yml | grep -v '@sha256:'; then echo "::error::scanner image not pinned"; fail=1; fi
+          exit $fail
+
+  # ------------------------------------------------------------------------------------
+  helm:
+    name: helm lint, template, kube-linter
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: helm dependency build (verifies Chart.lock)
+        run: |
+          docker run --rm -v "$PWD/charts:/charts" -w /charts --entrypoint sh "$HELM_IMAGE" -c \
+            'helm repo add openbao https://openbao.github.io/openbao-helm >/dev/null && helm dependency build nautilus-mcp'
+
+      - name: helm lint
+        run: |
+          docker run --rm -v "$PWD/charts:/charts" -w /charts "$HELM_IMAGE" lint --strict nautilus-mcp -f nautilus-mcp/ci/ci-values.yaml
+          docker run --rm -v "$PWD/charts:/charts" -w /charts "$HELM_IMAGE" lint nautilus-mcp \
+            -f nautilus-mcp/examples/values-bundled-openbao.yaml -f nautilus-mcp/examples/openbao-seal-aws.yaml
+      - name: helm template (CI values and every example)
+        run: |
+          set -eu
+          mkdir -p rendered
+          h() { docker run --rm -v "$PWD/charts:/charts" -w /charts "$HELM_IMAGE" "$@"; }
+          h template ci nautilus-mcp -n nautilus-mcp -f nautilus-mcp/ci/ci-values.yaml > rendered/ci.yaml
+          h template nautilus-mcp nautilus-mcp -n nautilus-mcp -f nautilus-mcp/examples/values-existing-openbao.yaml > rendered/existing.yaml
+          for s in aws gcp azure; do
+            h template nautilus-mcp nautilus-mcp -n nautilus-mcp -f nautilus-mcp/examples/values-bundled-openbao.yaml \
+              -f "nautilus-mcp/examples/openbao-seal-$s.yaml" > "rendered/bundled-$s.yaml"
+          done
+          # Production renders must fail without an image digest and without TLS.
+          if h template x nautilus-mcp -f nautilus-mcp/ci/ci-values.yaml --set image.digest= >/dev/null 2>&1; then
+            echo "::error::chart rendered without image.digest in production"; exit 1; fi
+          if h template x nautilus-mcp -f nautilus-mcp/ci/ci-values.yaml --set tls.enabled=false >/dev/null 2>&1; then
+            echo "::error::chart rendered without TLS in production"; exit 1; fi
+          # values.schema.json must reject a secret in a config section.
+          if h template x nautilus-mcp -f nautilus-mcp/ci/ci-values.yaml --set gateway.config.SESSION_SECRET=x >/dev/null 2>&1; then
+            echo "::error::schema accepted a secret as a value"; exit 1; fi
+      - name: Rendered images are pinned by digest
+        run: |
+          if grep -hE '^\s+image: ' rendered/*.yaml | grep -v '@sha256:[a-f0-9]\{64\}'; then
+            echo "::error::rendered manifest with an unpinned image"; exit 1; fi
+      - name: kube-linter (this chart's templates; the upstream OpenBao subchart is excluded)
+        run: |
+          set -eu
+          # Keep only documents rendered from this chart's own templates.
+          for f in rendered/*.yaml; do
+            awk 'BEGIN{RS="\n---\n"; ORS="\n---\n"} /# Source: nautilus-mcp\/templates\//' "$f" > "${f%.yaml}.own.yaml"
+          done
+          docker run --rm -v "$PWD/rendered:/rendered:ro" "$KUBE_LINTER_IMAGE" lint /rendered/ci.own.yaml /rendered/existing.own.yaml /rendered/bundled-aws.own.yaml
+
+  # ------------------------------------------------------------------------------------
+  compose:
+    name: docker compose config
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker compose -f deploy/compose/docker-compose.yml --env-file deploy/compose/.env.example config -q
+
+  # ------------------------------------------------------------------------------------
+  image:
+    name: image build, Trivy (vulnerabilities + licenses), SBOM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    needs: [build-test]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build image (not pushed)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          push: false
+          tags: nautilus-mcp:ci
+          provenance: false
+
+      - name: Trivy vulnerability scan (fail on HIGH/CRITICAL with a fix)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/out" "$TRIVY_IMAGE" \
+            image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+            --format table nautilus-mcp:ci
+
+      - name: Trivy license scan of shipped packages (allowlist)
+        # Language packages only. The distroless base image's Debian packages (glibc etc.)
+        # ship under their own notices in the base image and are not linked into our code.
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/out" "$TRIVY_IMAGE" \
+            image --scanners license --pkg-types library --format json --output /out/trivy-licenses.json nautilus-mcp:ci
+          node .github/scripts/check-licenses.mjs trivy-licenses.json
+
+      - name: SBOM (CycloneDX)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/out" "$TRIVY_IMAGE" \
+            image --format cyclonedx --output /out/sbom.cdx.json nautilus-mcp:ci
+          docker run --rm -v "$PWD:/out" "$TRIVY_IMAGE" fs --format cyclonedx --output /out/sbom-source.cdx.json /out/pnpm-lock.yaml
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-and-license-report
+          path: |
+            sbom.cdx.json
+            sbom-source.cdx.json
+            trivy-licenses.json
+          retention-days: 90
+
+  # ------------------------------------------------------------------------------------
+  plugin-image:
+    name: OpenBao plugin image (reproducible build + Trivy)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build and check the pinned sha256
+        env:
+          # openbao-plugin-secp256k1 at the reviewed commit. REPLACE <org>/<commit> once the
+          # fork is pushed; the job fails until then.
+          PLUGIN_SRC: https://github.com/<org>/openbao-plugin-secp256k1.git#<commit>
+        run: |
+          set -eu
+          docker buildx build --platform linux/amd64 --build-context "plugin-src=${PLUGIN_SRC}" --load -t plugin:ci deploy/openbao/plugin
+          actual="$(docker run --rm --entrypoint cut plugin:ci -d' ' -f1 /plugin/secpsign.sha256)"
+          expected="$(sed -nE 's/^OPENBAO_PLUGIN_SHA256=([a-f0-9]{64}).*/\1/p' deploy/compose/.env.example)"
+          echo "sha256 $actual (expected $expected)"
+          [ "$actual" = "$expected" ] || { echo "::error::plugin build is not reproducible or the pinned sha256 is stale"; exit 1; }
+          grep -q "$actual" charts/nautilus-mcp/values.yaml || { echo "::error::values.yaml EXPECTED_SHA256 is stale"; exit 1; }
+      - name: Trivy vulnerability scan
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
+            image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 plugin:ci

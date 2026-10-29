@@ -1,0 +1,554 @@
+# nautilus-mcp Helm chart.
+#
+# Rules this chart follows:
+# - Config keys are the environment variables of the apps (libs/config/schemas.ts), one to
+#   one, under `config` (shared), `gateway.config` and `signer.config`.
+# - Secrets are NEVER values. They come from existing Secrets (`*.secrets`), are mounted
+#   as files and passed as `<NAME>_FILE`. values.schema.json rejects secret keys in
+#   `config` sections.
+# - Empty strings are not rendered, so optional keys keep the app's defaults.
+
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+
+image:
+  repository: ghcr.io/deltadao/nautilus-mcp
+  tag: "0.1.0"
+  # Required in production: the sha256 digest of the signed image (cosign). When set, the
+  # image is referenced as repository@digest and the tag is informational only.
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# ---------------------------------------------------------------------------------------
+# Shared configuration (both apps). Component `config` maps override these keys.
+config:
+  NODE_ENV: production
+  LOG_LEVEL: info
+  # Issuer URL of the existing Keycloak realm, e.g. https://id.example.com/realms/acme
+  KEYCLOAK_ISSUER: ""
+  CHAIN_ID: ""
+  # Prefer gateway/signer `secrets.RPC_URL` when the URL contains an API key.
+  RPC_URL: ""
+
+# ---------------------------------------------------------------------------------------
+gateway:
+  replicaCount: 2
+
+  config:
+    PORT: "3000"
+    # Public base URL; the MCP endpoint is ${PUBLIC_URL}/mcp. Must match the Ingress host.
+    PUBLIC_URL: ""
+    KEYCLOAK_GATEWAY_CLIENT_ID: nautilus-mcp-gateway
+    KEYCLOAK_SIGNER_CLIENT_ID: nautilus-signer-caller
+    VERIFICATION_RPC_URL: ""
+    OCEAN_NODE_URL: ""
+    # Comma separated; defaults to OCEAN_NODE_URL. Only org-run nodes (they can decrypt).
+    TRUSTED_NODES: ""
+    REMOTE_STORE: s3
+    S3_ENDPOINT: ""
+    S3_REGION: ""
+    S3_BUCKET: ""
+    S3_FORCE_PATH_STYLE: "false"
+    IPFS_UPLOAD_URL: ""
+    # Defaults to the in-cluster signer Service (https, mTLS).
+    SIGNER_URL: ""
+    # The walt.id wallet that holds the organisation's Gaia-X credentials. Default model:
+    # hosted by the vendor, e.g. https://wallet.example-vendor.com (the vendor runs the
+    # route-allowlist proxy in front of it). The gateway logs in with the organisation
+    # wallet's web3 signature (through the signer). Restrict the gateway's egress to the
+    # vendor's addresses with networkPolicy.externalEgress.cidrs.
+    # Self-hosted alternative: enable waltidProxy; then this defaults to the proxy Service.
+    WALTID_URL: ""
+    WALTID_WALLET_ID: ""
+    WALTID_DID: ""
+    TRUSTED_VERIFIERS: ""
+    GAIAX_TRUSTED_ISSUERS: ""
+    GAIAX_CREDENTIAL_TYPES: gx:LegalPerson
+    NEXTCLOUD_URL: ""
+    NEXTCLOUD_USER: ocean-publisher
+    NEXTCLOUD_PUBLISH_FOLDER: Data Space - Publish
+    NEXTCLOUD_INBOX_FOLDER: Data Space - Inbox
+    NEXTCLOUD_SHARE_DAYS: "365"
+    SECRETS_BACKEND: openbao
+    # Defaults to the bundled OpenBao or existingOpenBao.address.
+    BAO_ADDR: ""
+    BAO_AUTH: kubernetes
+    BAO_ROLE: nautilus-mcp-gateway
+    BAO_KV_MOUNT: nautilus-secrets
+    PAYMENT_TOKEN: ""
+    MAX_PER_ORDER: "0"
+    MAX_PER_USER_DAY: "0"
+    MAX_PER_WALLET_DAY: "0"
+    MAX_PENDING_JOBS_PER_USER: "5"
+    JOB_DEADLINE_MINUTES: "30"
+
+  # ENV_NAME: { name: <existing Secret>, key: <key in it> }. Mounted read-only under
+  # /var/run/nautilus/secrets/ and passed as ENV_NAME_FILE. Entries with an empty name are
+  # skipped. Works with plain Secrets, External Secrets and Sealed Secrets.
+  secrets:
+    KEYCLOAK_GATEWAY_CLIENT_SECRET: { name: "", key: "" }
+    KEYCLOAK_SIGNER_CLIENT_SECRET: { name: "", key: "" }
+    SESSION_SECRET: { name: "", key: "" }
+    # postgres://nautilus_app:...@host/db?sslmode=verify-full
+    DATABASE_URL: { name: "", key: "" }
+    # postgres://audit_writer:...  (must differ from DATABASE_URL in production)
+    AUDIT_DATABASE_URL: { name: "", key: "" }
+    # postgres://audit_reader:...  (optional; enables audit_query)
+    AUDIT_READER_DATABASE_URL: { name: "", key: "" }
+    NEXTCLOUD_APP_PASSWORD: { name: "", key: "" }
+    S3_WRITE_ACCESS_KEY_ID: { name: "", key: "" }
+    S3_WRITE_SECRET_ACCESS_KEY: { name: "", key: "" }
+    S3_READ_ACCESS_KEY_ID: { name: "", key: "" }
+    S3_READ_SECRET_ACCESS_KEY: { name: "", key: "" }
+    RPC_URL: { name: "", key: "" }
+    VERIFICATION_RPC_URL: { name: "", key: "" }
+
+  # Extra plain env entries (name/value or valueFrom). Do not put secrets here.
+  extraEnv: []
+
+  probes:
+    liveness:
+      path: /healthz
+      initialDelaySeconds: 10
+      periodSeconds: 15
+      failureThreshold: 4
+    readiness:
+      path: /readyz
+      initialDelaySeconds: 5
+      periodSeconds: 10
+      failureThreshold: 3
+
+  resources:
+    requests: { cpu: 200m, memory: 384Mi, ephemeral-storage: 64Mi }
+    limits: { cpu: "1", memory: 768Mi, ephemeral-storage: 256Mi }
+
+  service:
+    type: ClusterIP
+    port: 80
+
+  # The only Ingress of the chart: MCP endpoint plus the secret, confirm and admin pages.
+  ingress:
+    enabled: false
+    className: ""
+    annotations: {}
+    hosts:
+      - host: mcp.example.com
+        paths:
+          - path: /
+            pathType: Prefix
+    tls: []
+    #  - secretName: mcp-example-com-tls
+    #    hosts: [mcp.example.com]
+
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+  pdb:
+    enabled: true
+    minAvailable: 1
+
+  serviceAccount:
+    # Bound in OpenBao to the role BAO_ROLE (KV only, gateway.hcl).
+    name: ""
+    annotations: {}
+
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  priorityClassName: ""
+
+# ---------------------------------------------------------------------------------------
+signer:
+  # Always exactly one replica with strategy Recreate: the signer owns the wallet nonces.
+  # Not configurable on purpose.
+  config:
+    PORT: "3001"
+    SIGNER_AUDIENCE: nautilus-signer
+    SIGNER_ALLOWED_CLIENTS: nautilus-signer-caller
+    KEY_BACKEND: openbao
+    BAO_ADDR: ""
+    BAO_AUTH: kubernetes
+    BAO_ROLE: nautilus-signer
+    BAO_SECP_MOUNT: secp
+    # The address generated in the key ceremony (deploy/openbao/RUNBOOK.md).
+    WALLET_ADDRESS: ""
+    RECEIPT_TIMEOUT_SECONDS: "180"
+
+  secrets:
+    RPC_URL: { name: "", key: "" }
+
+  # Transaction policy (JSON object, see apps/signer/policy-loader.ts). Rendered into a
+  # ConfigMap and passed as POLICY_FILE. Empty: defaults derived from the Ocean ABIs.
+  policy: {}
+  # Or use an existing ConfigMap with the key policy.json.
+  existingPolicyConfigMap: ""
+
+  extraEnv: []
+
+  probes:
+    # TCP probes: the signer requires client certificates, so an HTTP probe cannot pass.
+    liveness: { initialDelaySeconds: 10, periodSeconds: 15, failureThreshold: 4 }
+    readiness: { initialDelaySeconds: 5, periodSeconds: 10, failureThreshold: 3 }
+
+  resources:
+    requests: { cpu: 100m, memory: 192Mi, ephemeral-storage: 32Mi }
+    limits: { cpu: 500m, memory: 384Mi, ephemeral-storage: 128Mi }
+
+  service:
+    port: 3001
+
+  serviceAccount:
+    # Bound in OpenBao to the role BAO_ROLE (sign on one key, signer.hcl).
+    name: ""
+    annotations: {}
+
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+
+# ---------------------------------------------------------------------------------------
+# Projected ServiceAccount tokens for OpenBao Kubernetes auth. The audience makes the
+# token useless against the Kubernetes API; the OpenBao roles check it.
+openbaoAuth:
+  tokenAudience: openbao
+  tokenExpirationSeconds: 600
+
+# Use an OpenBao that is not part of this release (openbao.enabled=false).
+existingOpenBao:
+  # https://openbao.example.internal:8200
+  address: ""
+  # Secret with the CA bundle of the OpenBao listener.
+  caSecret: { name: "", key: ca.crt }
+  # Where the NetworkPolicies let the signer and gateway connect to.
+  networkPeer:
+    cidrs: []
+    namespaceSelector: {}
+    podSelector: {}
+    port: 8200
+
+# ---------------------------------------------------------------------------------------
+# TLS between the components: gateway -> signer (mTLS), gateway -> walt.id proxy, and
+# signer/gateway -> bundled OpenBao.
+tls:
+  enabled: true
+  certManager:
+    enabled: true
+    # An existing Issuer/ClusterIssuer. Empty: the chart creates a self-signed root and a
+    # CA Issuer for this release.
+    issuerRef: {}
+    #  name: internal-ca
+    #  kind: ClusterIssuer
+    #  group: cert-manager.io
+    duration: 2160h
+    renewBefore: 360h
+  # Fallback without cert-manager: existing kubernetes.io/tls Secrets with tls.crt,
+  # tls.key and ca.crt (all issued by one CA).
+  signer:
+    existingSecret: ""
+  gatewayClient:
+    existingSecret: ""
+  waltidProxy:
+    existingSecret: ""
+  openbao:
+    existingSecret: ""
+    # Must match openbao.server.extraVolumes / config below (subchart values are literal).
+    secretName: nautilus-mcp-openbao-tls
+
+# ---------------------------------------------------------------------------------------
+# walt.id route-allowlist proxy, for a SELF-HOSTED walt.id only. With the vendor-hosted
+# wallet (the default) the vendor runs this proxy (same image and allowlist,
+# files/waltid-proxy/allowlist.conf) in front of its walt.id; leave it disabled here.
+# When enabled, the gateway talks to walt.id only through it; the NetworkPolicies give
+# only the proxy a path to walt.id.
+waltidProxy:
+  enabled: false
+  image:
+    repository: nginxinc/nginx-unprivileged
+    tag: 1.31.7-alpine3.24
+    digest: sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
+    pullPolicy: IfNotPresent
+  replicaCount: 1
+  port: 8443
+  upstream:
+    # The walt.id wallet-api, e.g. http://wallet-api.waltid.svc:7001
+    url: ""
+    # Secret with a CA bundle for an https upstream (key ca.crt). Empty: system CAs.
+    caSecret: { name: "", key: ca.crt }
+  # Require a client certificate from the gateway. The gateway does not present one to
+  # walt.id yet, so this is off by default; the NetworkPolicy restricts the callers.
+  verifyClient: false
+  # Request body limit (credential import carries a VC JWT).
+  clientMaxBodySize: 1m
+  resources:
+    requests: { cpu: 20m, memory: 32Mi, ephemeral-storage: 16Mi }
+    limits: { cpu: 200m, memory: 128Mi, ephemeral-storage: 64Mi }
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# ---------------------------------------------------------------------------------------
+networkPolicy:
+  enabled: true
+  dns:
+    namespaceSelector:
+      matchLabels: { kubernetes.io/metadata.name: kube-system }
+    podSelector:
+      matchLabels: { k8s-app: kube-dns }
+  # Where the Ingress controller runs (ingress to the gateway).
+  ingressController:
+    namespaceSelector:
+      matchLabels: { kubernetes.io/metadata.name: ingress-nginx }
+    podSelector: {}
+  # Internet egress of the gateway (Keycloak, Nextcloud, ocean-node, RPC, S3, GXDCH,
+  # verifiers). In-cluster and private ranges are excluded, so in-cluster services
+  # (OpenBao, walt.id, the signer, Postgres) are reachable only through the explicit rules.
+  # If walt.id is hosted outside the cluster, add its address to `except` so the gateway
+  # can reach it only through the proxy.
+  externalEgress:
+    enabled: true
+    cidrs: [0.0.0.0/0]
+    except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
+    ports: [443]
+  postgres:
+    cidrs: []
+    namespaceSelector: {}
+    podSelector: {}
+    port: 5432
+  # Signer egress to the RPC and to Keycloak (JWKS). Empty `cidrs` and selectors: fall back
+  # to externalEgress.
+  rpc:
+    cidrs: []
+    ports: [443]
+  keycloak:
+    cidrs: []
+    namespaceSelector: {}
+    podSelector: {}
+    ports: [443]
+  # Where the walt.id proxy forwards to.
+  waltid:
+    cidrs: []
+    namespaceSelector: {}
+    podSelector: {}
+    port: 7001
+  # Bundled OpenBao: who may call it besides the signer and gateway (e.g. an operator
+  # namespace for the key ceremony), and the API server for TokenReview / KMS endpoints.
+  openbao:
+    operatorPeers: []
+    kubeApiServer:
+      cidrs: []
+      ports: [443, 6443]
+    kmsEgress:
+      cidrs: []
+      ports: [443]
+  extraGatewayIngress: []
+  extraGatewayEgress: []
+  extraSignerEgress: []
+
+# ---------------------------------------------------------------------------------------
+# Schema migrations: a hook Job running `cli.js migrate` as the schema owner.
+migrations:
+  enabled: true
+  # Connection of the schema owner (not nautilus_app). With postgresql.cnpg.enabled it
+  # defaults to the CNPG app secret.
+  databaseUrlSecret: { name: "", key: "" }
+  backoffLimit: 2
+  activeDeadlineSeconds: 600
+  resources:
+    requests: { cpu: 100m, memory: 192Mi, ephemeral-storage: 32Mi }
+    limits: { cpu: 500m, memory: 384Mi, ephemeral-storage: 128Mi }
+
+# Optional pre-install hook running `cli.js setup keycloak` against the existing realm.
+# The admin credentials Secret should be deleted after the install.
+keycloakSetup:
+  enabled: false
+  # Extra env for the setup command (non-secret), e.g. KEYCLOAK_ADMIN_CLIENT_ID.
+  config: {}
+  # ENV_NAME: { name, key } like gateway.secrets, e.g. KEYCLOAK_ADMIN_CLIENT_SECRET.
+  secrets: {}
+  args: [setup, keycloak]
+  backoffLimit: 1
+  activeDeadlineSeconds: 300
+
+# `helm test`: runs `cli.js doctor` with the gateway's configuration and network view.
+tests:
+  enabled: true
+
+# ---------------------------------------------------------------------------------------
+postgresql:
+  # Optional CloudNativePG Cluster (requires the CNPG operator). Otherwise point the
+  # *_DATABASE_URL secrets at an external database.
+  cnpg:
+    enabled: false
+    instances: 3
+    imageName: ghcr.io/cloudnative-pg/postgresql:17.6@sha256:30b304a2e300ed80b6d1b740e4369e9b0f25599fb518de78c01fd9f25531791b
+    database: nautilus_mcp
+    owner: nautilus_owner
+    storage:
+      size: 20Gi
+      storageClass: ""
+    # Passwords of the runtime roles from existing kubernetes.io/basic-auth Secrets
+    # (username + password). The roles and grants come from the migrations.
+    managedRoles:
+      nautilus_app: { passwordSecret: "" }
+      audit_writer: { passwordSecret: "" }
+      audit_reader: { passwordSecret: "" }
+    resources:
+      requests: { cpu: 250m, memory: 512Mi }
+      limits: { cpu: "1", memory: 1Gi }
+
+# ---------------------------------------------------------------------------------------
+# Bundled OpenBao (official chart, unmodified). Disabled by default: most production
+# installs use a dedicated OpenBao (existingOpenBao). See examples/values-bundled-openbao.yaml
+# and deploy/openbao/RUNBOOK.md. Everything below is passed to the subchart.
+openbao:
+  enabled: false
+  fullnameOverride: ""
+  global:
+    tlsDisable: false
+  injector:
+    enabled: false
+  csi:
+    enabled: false
+  ui:
+    enabled: false
+  server:
+    image:
+      registry: quay.io
+      repository: openbao/openbao
+      tag: 2.6.4@sha256:cf2340fc9a22cb9358ca0defd1f39b65673836bd23fe2bb8984a07e11fe13ef4
+    updateStrategyType: OnDelete
+    resources:
+      requests: { cpu: 250m, memory: 256Mi }
+      limits: { cpu: "1", memory: 512Mi }
+    statefulSet:
+      securityContext:
+        pod:
+          runAsNonRoot: true
+          runAsUser: 100
+          runAsGroup: 1000
+          fsGroup: 1000
+          seccompProfile: { type: RuntimeDefault }
+        container:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: { drop: [ALL] }
+    # Audit device storage (`bao audit enable file file_path=/openbao/audit/audit.log`).
+    auditStorage:
+      enabled: true
+      size: 10Gi
+    dataStorage:
+      enabled: true
+      size: 10Gi
+    # Copies the pinned plugin into plugin_directory after checking its sha256.
+    # REPLACE the image digest with the one of your pushed, cosign-signed plugin image
+    # (deploy/openbao/plugin) and EXPECTED_SHA256 with the sha256 it printed for the
+    # node architecture (linux/amd64 shown).
+    extraInitContainers:
+      - name: secp256k1-plugin
+        image: ghcr.io/deltadao/nautilus-mcp-openbao-plugin:<plugin-commit>@sha256:0000000000000000000000000000000000000000000000000000000000000000
+        imagePullPolicy: IfNotPresent
+        env:
+          - name: EXPECTED_SHA256
+            value: 9708affc1adcec80683acc4d006788f55f6b4984d24eb2b518d5e075640828da
+          - name: TARGET_DIR
+            value: /openbao/plugins
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 100
+          runAsGroup: 1000
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: { drop: [ALL] }
+          seccompProfile: { type: RuntimeDefault }
+        resources:
+          requests: { cpu: 10m, memory: 16Mi }
+          limits: { cpu: 100m, memory: 64Mi }
+        volumeMounts:
+          - name: plugins
+            mountPath: /openbao/plugins
+    volumes:
+      - name: plugins
+        emptyDir: { sizeLimit: 64Mi }
+      - name: tmp
+        emptyDir: { sizeLimit: 64Mi }
+    volumeMounts:
+      - name: plugins
+        mountPath: /openbao/plugins
+        readOnly: true
+      - name: tmp
+        mountPath: /tmp
+    extraVolumes:
+      - type: secret
+        name: nautilus-mcp-openbao-tls
+    extraEnvironmentVars:
+      BAO_CACERT: /openbao/userconfig/nautilus-mcp-openbao-tls/ca.crt
+    ha:
+      enabled: true
+      replicas: 3
+      raft:
+        enabled: true
+        setNodeId: true
+        # No `seal` stanza: Shamir. For KMS auto-unseal add one, see
+        # examples/openbao-seal-{aws,gcp,azure}.yaml.
+        config: |
+          ui = false
+          disable_mlock = true
+          plugin_directory = "/openbao/plugins"
+          log_format = "json"
+
+          listener "tcp" {
+            address         = "[::]:8200"
+            cluster_address = "[::]:8201"
+            tls_cert_file   = "/openbao/userconfig/nautilus-mcp-openbao-tls/tls.crt"
+            tls_key_file    = "/openbao/userconfig/nautilus-mcp-openbao-tls/tls.key"
+            tls_min_version = "tls13"
+          }
+
+          storage "raft" {
+            path = "/openbao/data"
+            retry_join {
+              leader_api_addr         = "https://{{ template "openbao.fullname" . }}-0.{{ template "openbao.fullname" . }}-internal:8200"
+              leader_ca_cert_file     = "/openbao/userconfig/nautilus-mcp-openbao-tls/ca.crt"
+            }
+            retry_join {
+              leader_api_addr         = "https://{{ template "openbao.fullname" . }}-1.{{ template "openbao.fullname" . }}-internal:8200"
+              leader_ca_cert_file     = "/openbao/userconfig/nautilus-mcp-openbao-tls/ca.crt"
+            }
+            retry_join {
+              leader_api_addr         = "https://{{ template "openbao.fullname" . }}-2.{{ template "openbao.fullname" . }}-internal:8200"
+              leader_ca_cert_file     = "/openbao/userconfig/nautilus-mcp-openbao-tls/ca.crt"
+            }
+          }
+
+          service_registration "kubernetes" {}
+
+          # Audit devices are declared here (OpenBao 2.x refuses to enable them via the API).
+          # With several devices a request succeeds if one can record it; with none, OpenBao
+          # refuses requests (fail closed). Ship the file to the SIEM with the log agent.
+          audit "file" "file" {
+            description = "audit log on the audit PVC"
+            options {
+              file_path = "/openbao/audit/audit.log"
+              mode      = "0600"
+            }
+          }
+          # audit "socket" "siem" {
+          #   options {
+          #     address     = "siem-collector.logging.svc:9090"
+          #     socket_type = "tcp"
+          #   }
+          # }
+    # The chart's own NetworkPolicy allows all ingress; this chart renders a stricter one.
+    networkPolicy:
+      enabled: false

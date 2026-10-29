@@ -1,0 +1,28 @@
+apiVersion: v2
+name: nautilus-mcp
+description: >-
+  MCP gateway and policy signer for AI agents operating one shared Ocean Enterprise
+  wallet through nautilus, against an existing Keycloak and Nextcloud.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.27.0-0"
+keywords:
+  - mcp
+  - ocean-protocol
+  - nautilus
+  - openbao
+home: https://github.com/deltaDAO/nautilus-mcp
+annotations:
+  # Every image used by the chart, pinned by digest (security gate G1).
+  artifacthub.io/images: |
+    - name: nautilus-mcp
+      image: ghcr.io/deltadao/nautilus-mcp:0.1.0
+    - name: nginx-unprivileged
+      image: nginxinc/nginx-unprivileged:1.31.7-alpine3.24@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
+dependencies:
+  # The official OpenBao chart (MPL-2.0), unmodified, used as an optional subchart.
+  - name: openbao
+    version: 0.29.6
+    repository: https://openbao.github.io/openbao-helm
+    condition: openbao.enabled

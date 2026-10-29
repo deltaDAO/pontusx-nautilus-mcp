@@ -1,0 +1,41 @@
+# Values used by CI (helm lint, helm template, kube-linter). Not for installs.
+image:
+  digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+config:
+  KEYCLOAK_ISSUER: https://id.example.com/realms/acme
+  CHAIN_ID: "32457"
+gateway:
+  config:
+    PUBLIC_URL: https://mcp.example.com
+    OCEAN_NODE_URL: https://node.example.com
+    NEXTCLOUD_URL: https://cloud.example.com
+  secrets:
+    KEYCLOAK_GATEWAY_CLIENT_SECRET: { name: kc, key: gw }
+    KEYCLOAK_SIGNER_CLIENT_SECRET: { name: kc, key: signer }
+    SESSION_SECRET: { name: session, key: secret }
+    DATABASE_URL: { name: db, key: app }
+    AUDIT_DATABASE_URL: { name: db, key: audit }
+    NEXTCLOUD_APP_PASSWORD: { name: nc, key: pw }
+    RPC_URL: { name: rpc, key: url }
+  ingress:
+    enabled: true
+signer:
+  config:
+    WALLET_ADDRESS: "0x1111111111111111111111111111111111111111"
+  secrets:
+    RPC_URL: { name: rpc, key: url }
+existingOpenBao:
+  address: https://openbao.security.svc:8200
+  caSecret: { name: openbao-ca, key: ca.crt }
+  networkPeer:
+    namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: security } }
+waltidProxy:
+  enabled: true
+  upstream:
+    url: http://wallet-api.waltid.svc:7001
+migrations:
+  databaseUrlSecret: { name: db, key: owner }
+keycloakSetup:
+  enabled: true
+  secrets:
+    KEYCLOAK_ADMIN_CLIENT_SECRET: { name: kc-admin, key: secret }

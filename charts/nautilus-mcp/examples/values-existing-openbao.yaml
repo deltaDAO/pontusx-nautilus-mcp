@@ -1,0 +1,97 @@
+# Production install against an EXISTING Keycloak realm and an EXISTING (dedicated)
+# OpenBao, external Postgres, walt.id behind the bundled route-allowlist proxy.
+#
+#   helm upgrade --install nautilus-mcp oci://ghcr.io/deltadao/charts/nautilus-mcp \
+#     -n nautilus-mcp -f values-existing-openbao.yaml
+#
+# Every Secret referenced here must exist before the install (create them with External
+# Secrets, Sealed Secrets or kubectl). No secret value appears in this file.
+
+image:
+  repository: ghcr.io/deltadao/nautilus-mcp
+  tag: "0.1.0"
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000   # REPLACE: signed image digest
+
+config:
+  NODE_ENV: production
+  KEYCLOAK_ISSUER: https://id.example.com/realms/acme
+  CHAIN_ID: "32457"
+
+gateway:
+  config:
+    PUBLIC_URL: https://mcp.example.com
+    OCEAN_NODE_URL: https://node.dataspace.example.com
+    REMOTE_STORE: s3
+    S3_ENDPOINT: https://s3.eu-central-1.amazonaws.com
+    S3_REGION: eu-central-1
+    S3_BUCKET: acme-nautilus-mcp
+    WALTID_WALLET_ID: 00000000-0000-0000-0000-000000000000
+    TRUSTED_VERIFIERS: verifier.dataspace.example.com
+    GAIAX_TRUSTED_ISSUERS: did:web:compliance.lab.gaia-x.eu
+    NEXTCLOUD_URL: https://cloud.example.com
+    PAYMENT_TOKEN: "0x0000000000000000000000000000000000000000"
+    MAX_PER_ORDER: "50"
+    MAX_PER_USER_DAY: "200"
+    MAX_PER_WALLET_DAY: "1000"
+  secrets:
+    KEYCLOAK_GATEWAY_CLIENT_SECRET: { name: nautilus-mcp-keycloak, key: gateway-client-secret }
+    KEYCLOAK_SIGNER_CLIENT_SECRET: { name: nautilus-mcp-keycloak, key: signer-caller-secret }
+    SESSION_SECRET: { name: nautilus-mcp-session, key: secret }
+    DATABASE_URL: { name: nautilus-mcp-db, key: app-url }
+    AUDIT_DATABASE_URL: { name: nautilus-mcp-db, key: audit-writer-url }
+    AUDIT_READER_DATABASE_URL: { name: nautilus-mcp-db, key: audit-reader-url }
+    NEXTCLOUD_APP_PASSWORD: { name: nautilus-mcp-nextcloud, key: app-password }
+    S3_WRITE_ACCESS_KEY_ID: { name: nautilus-mcp-s3, key: write-access-key-id }
+    S3_WRITE_SECRET_ACCESS_KEY: { name: nautilus-mcp-s3, key: write-secret-access-key }
+    S3_READ_ACCESS_KEY_ID: { name: nautilus-mcp-s3, key: read-access-key-id }
+    S3_READ_SECRET_ACCESS_KEY: { name: nautilus-mcp-s3, key: read-secret-access-key }
+    RPC_URL: { name: nautilus-mcp-rpc, key: url }
+  ingress:
+    enabled: true
+    className: nginx
+    annotations:
+      cert-manager.io/cluster-issuer: letsencrypt
+    hosts:
+      - host: mcp.example.com
+        paths: [{ path: /, pathType: Prefix }]
+    tls:
+      - secretName: mcp-example-com-tls
+        hosts: [mcp.example.com]
+
+signer:
+  config:
+    WALLET_ADDRESS: "0x0000000000000000000000000000000000000000"   # from the key ceremony
+  secrets:
+    RPC_URL: { name: nautilus-mcp-rpc, key: url }
+
+existingOpenBao:
+  address: https://openbao.security.svc:8200
+  caSecret: { name: openbao-ca, key: ca.crt }
+  networkPeer:
+    namespaceSelector:
+      matchLabels: { kubernetes.io/metadata.name: security }
+    podSelector:
+      matchLabels: { app.kubernetes.io/name: openbao }
+    port: 8200
+
+waltidProxy:
+  enabled: true
+  upstream:
+    url: http://wallet-api.waltid.svc:7001
+
+migrations:
+  databaseUrlSecret: { name: nautilus-mcp-db, key: owner-url }
+
+networkPolicy:
+  ingressController:
+    namespaceSelector:
+      matchLabels: { kubernetes.io/metadata.name: ingress-nginx }
+  postgres:
+    cidrs: [10.20.0.15/32]
+    port: 5432
+  waltid:
+    namespaceSelector:
+      matchLabels: { kubernetes.io/metadata.name: waltid }
+    podSelector:
+      matchLabels: { app: wallet-api }
+    port: 7001

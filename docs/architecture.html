@@ -1,0 +1,1199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>nautilus-mcp architecture</title>
+<meta name="description" content="Architecture, trust boundaries and main flows of nautilus-mcp: an MCP gateway for publishing and consuming Ocean Enterprise assets with one shared organisation wallet.">
+<style>
+:root{
+  --bg:#f6f7f9;--surface:#ffffff;--surface-2:#f0f2f5;--text:#1a1f26;--muted:#56606c;--border:#d5dae1;
+  --accent:#2457c5;--line:#3b4656;
+  --cust:#2563eb;--cust-bg:#e7efff;--vend:#8b3fd9;--vend-bg:#f3eaff;--ext:#5f6b7a;--ext-bg:#eceff3;
+  --agent:#c2560c;--agent-bg:#fff0e3;--secret:#d97706;--mtls:#0f8a5f;--np:#7b8794;--danger:#c02626;--ok:#15803d;
+  --note-bg:#fffbea;--note-bd:#e7d48a;--code-bg:#eef1f5;
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0e1116;--surface:#161a21;--surface-2:#1c212a;--text:#e5e9ef;--muted:#9ba5b3;--border:#2d343f;
+    --accent:#7aa7ff;--line:#c4ccd7;
+    --cust:#6ea0ff;--cust-bg:#152443;--vend:#c18bff;--vend-bg:#2a1a43;--ext:#9aa6b5;--ext-bg:#20262f;
+    --agent:#ff9a4d;--agent-bg:#3a2313;--secret:#fbbf24;--mtls:#34d399;--np:#7d8896;--danger:#f87171;--ok:#4ade80;
+    --note-bg:#2b2714;--note-bd:#6b5d24;--code-bg:#1f2530;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0e1116;--surface:#161a21;--surface-2:#1c212a;--text:#e5e9ef;--muted:#9ba5b3;--border:#2d343f;
+  --accent:#7aa7ff;--line:#c4ccd7;
+  --cust:#6ea0ff;--cust-bg:#152443;--vend:#c18bff;--vend-bg:#2a1a43;--ext:#9aa6b5;--ext-bg:#20262f;
+  --agent:#ff9a4d;--agent-bg:#3a2313;--secret:#fbbf24;--mtls:#34d399;--np:#7d8896;--danger:#f87171;--ok:#4ade80;
+  --note-bg:#2b2714;--note-bd:#6b5d24;--code-bg:#1f2530;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--text);
+  font:15px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+a{color:var(--accent)}
+code{font:0.88em/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--code-bg);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+header.top{border-bottom:1px solid var(--border);background:var(--surface)}
+header.top .in{max-width:1320px;margin:0 auto;padding:28px 24px 22px}
+header.top h1{margin:0 0 6px;font-size:28px;line-height:1.2}
+header.top p{margin:0;color:var(--muted);max-width:80ch}
+.theme{float:right;margin-left:12px;border:1px solid var(--border);background:var(--surface-2);color:var(--text);border-radius:6px;padding:4px 10px;font:inherit;font-size:13px;cursor:pointer}
+.layout{max-width:1320px;margin:0 auto;padding:0 24px;display:grid;grid-template-columns:230px minmax(0,1fr);gap:36px}
+nav.toc{position:sticky;top:0;align-self:start;max-height:100vh;overflow:auto;padding:24px 0}
+nav.toc h2{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:0 0 8px}
+nav.toc ol{list-style:none;margin:0;padding:0}
+nav.toc li{margin:0}
+nav.toc a{display:block;padding:3px 8px;border-left:2px solid transparent;color:var(--text);text-decoration:none;font-size:14px}
+nav.toc a:hover{border-left-color:var(--accent);background:var(--surface-2)}
+nav.toc ol ol a{padding-left:20px;font-size:13px;color:var(--muted)}
+main{min-width:0;padding:8px 0 80px}
+section{padding-top:18px}
+h2{font-size:22px;margin:30px 0 10px;padding-top:8px;border-top:1px solid var(--border)}
+h3{font-size:17px;margin:26px 0 8px}
+p,li{max-width:92ch}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin:14px 0}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:12px 14px}
+.card b{display:block;margin-bottom:2px}
+.card span{color:var(--muted);font-size:14px}
+.tw{overflow-x:auto;margin:12px 0;border:1px solid var(--border);border-radius:10px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;vertical-align:top;padding:8px 12px;border-bottom:1px solid var(--border)}
+th{background:var(--surface-2);font-weight:600}
+tr:last-child td{border-bottom:0}
+.legend{display:flex;flex-wrap:wrap;gap:8px 18px;margin:10px 0;font-size:13px;color:var(--muted)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.sw{width:16px;height:12px;border-radius:3px;border:1.5px solid;display:inline-block}
+.sw.cust{background:var(--cust-bg);border-color:var(--cust)}
+.sw.vend{background:var(--vend-bg);border-color:var(--vend)}
+.sw.ext{background:var(--ext-bg);border-color:var(--ext)}
+.sw.agent{background:var(--agent-bg);border-color:var(--agent)}
+.ln-sw{width:26px;height:0;border-top:2px solid var(--line);display:inline-block}
+.ln-sw.d{border-top-style:dashed}
+.ln-sw.s{border-top-color:var(--secret)}
+.ln-sw.m{border-top:3px solid var(--mtls)}
+.ln-sw.n{border-top-color:var(--np)}
+.sw.np{background:none;border:1.5px dashed var(--danger)}
+figure.diagram{margin:14px 0 22px}
+.scroll{overflow-x:auto;border:1px solid var(--border);border-radius:10px;background:var(--surface);padding:6px;-webkit-overflow-scrolling:touch}
+figcaption{font-size:13px;color:var(--muted);margin-top:6px}
+svg.dg{display:block;max-width:none;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+svg.dg text{fill:var(--text);font-size:13px}
+.bx-cust{fill:var(--cust-bg);stroke:var(--cust);stroke-width:1.5}
+.bx-vend{fill:var(--vend-bg);stroke:var(--vend);stroke-width:1.5}
+.bx-ext{fill:var(--ext-bg);stroke:var(--ext);stroke-width:1.5}
+.bx-agent{fill:var(--agent-bg);stroke:var(--agent);stroke-width:1.5}
+svg.dg .b-title{font-weight:700;font-size:14px}
+svg.dg .b-line{font-size:12.5px}
+svg.dg .b-holds{font-size:12px;fill:var(--muted);font-style:italic}
+.zone{fill:none;stroke:var(--cust);stroke-width:1.2;stroke-dasharray:7 5}
+.zone-v{fill:none;stroke:var(--vend);stroke-width:1.2;stroke-dasharray:7 5}
+.zone-np{fill:none;stroke:var(--danger);stroke-width:1.4;stroke-dasharray:4 4}
+svg.dg .z-lbl{font-size:12px;font-weight:600;fill:var(--muted)}
+svg.dg .zone-np-t{fill:var(--danger)}
+svg.dg .zone-v-t{fill:var(--vend)}
+.ln{stroke:var(--line);stroke-width:1.5}
+.ln-dash{stroke:var(--line);stroke-width:1.5;stroke-dasharray:5 4}
+.ln-mtls{stroke:var(--mtls);stroke-width:3}
+.ln-np{stroke:var(--np);stroke-width:1.5}
+.a-badge{fill:var(--surface);stroke:var(--line);stroke-width:1.3}
+svg.dg .a-num{font-size:12px;font-weight:700}
+svg.dg .a-lbl{font-size:12px;fill:var(--muted);paint-order:stroke;stroke:var(--surface);stroke-width:4px;stroke-linejoin:round}
+.mk-f{fill:var(--line)}
+.mk-s{fill:var(--secret)}
+.mk-m{fill:var(--mtls)}
+.mk-n{fill:var(--np)}
+.mk-o{fill:none;stroke:var(--line);stroke-width:1.3}
+.pod{fill:var(--surface);stroke:var(--cust);stroke-width:1.2}
+.sq-life{stroke:var(--border);stroke-width:1.5;stroke-dasharray:4 4}
+svg.dg .sq-head{font-weight:700;font-size:13.5px}
+svg.dg .sq-sub{font-size:12px;fill:var(--muted)}
+.ar-call{stroke:var(--line);stroke-width:1.4}
+.ar-reply{stroke:var(--line);stroke-width:1.3;stroke-dasharray:6 4}
+.ar-secret{stroke:var(--secret);stroke-width:2}
+.ar-dash{stroke-dasharray:6 4}
+.sq-badge{fill:var(--line)}
+.sq-badge-s{fill:var(--secret)}
+svg.dg .sq-num{font-size:12px;font-weight:700;fill:var(--surface)}
+svg.dg .sq-lbl{font-size:13px;paint-order:stroke;stroke:var(--surface);stroke-width:5px;stroke-linejoin:round}
+.sq-note{fill:var(--note-bg);stroke:var(--note-bd);stroke-width:1}
+svg.dg .sq-notetxt{font-size:12.5px}
+.sq-div{stroke:var(--accent);stroke-width:1;stroke-dasharray:2 4;opacity:.7}
+.sq-divpill{fill:var(--surface-2);stroke:var(--accent);stroke-width:1}
+svg.dg .sq-divtxt{font-size:12px;font-weight:700;fill:var(--accent)}
+.st{fill:var(--cust-bg);stroke:var(--cust);stroke-width:1.5}
+.st-ok{fill:var(--cust-bg);stroke:var(--ok);stroke-width:2}
+.st-bad{fill:var(--surface-2);stroke:var(--danger);stroke-width:1.5}
+svg.dg .st-t{font-weight:600}
+.callout{border-left:3px solid var(--accent);background:var(--surface);padding:10px 14px;border-radius:0 8px 8px 0;margin:14px 0}
+.callout.warn{border-left-color:var(--secret)}
+.tag{display:inline-block;font-size:12px;font-weight:600;padding:1px 7px;border-radius:10px;border:1px solid var(--border);background:var(--surface-2)}
+.tag.c{color:var(--cust);border-color:var(--cust)} .tag.v{color:var(--vend);border-color:var(--vend)} .tag.e{color:var(--ext);border-color:var(--ext)}
+footer{color:var(--muted);font-size:13px;border-top:1px solid var(--border);margin-top:40px;padding-top:12px}
+@media (max-width:900px){
+  .layout{grid-template-columns:minmax(0,1fr);gap:0;padding:0 16px}
+  header.top .in{padding:20px 16px 16px}
+  nav.toc{position:sticky;top:0;z-index:5;max-height:none;padding:8px 0;background:var(--bg);border-bottom:1px solid var(--border)}
+  nav.toc h2{display:none}
+  nav.toc>ol{display:flex;gap:4px;overflow-x:auto;white-space:nowrap;scrollbar-width:thin}
+  nav.toc>ol>li>ol{display:none}
+  nav.toc a{border-left:0;border:1px solid var(--border);border-radius:14px;padding:2px 10px;font-size:13px;background:var(--surface)}
+  section{scroll-margin-top:52px}
+  h2{font-size:20px}
+}
+@media (min-width:901px){section,h3{scroll-margin-top:12px}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+<marker id="mk-call" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="mk-f" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="mk-open" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="mk-o" d="M0 0.5 L9.5 5 L0 9.5"/></marker>
+<marker id="mk-secret" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-s" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="mk-mtls" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path class="mk-m" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="mk-np" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="mk-n" d="M0 0 L10 5 L0 10 z"/></marker>
+</defs></svg>
+<header class="top"><div class="in">
+<button class="theme" type="button" id="theme" aria-label="Toggle light and dark theme">Theme</button>
+<h1>nautilus-mcp architecture</h1>
+<p>How AI agents publish and consume Ocean Enterprise assets through <code>@deltadao/nautilus</code> on behalf of an organisation's people, with one shared wallet and no secrets in the agent's context. Based on <code>docs/agent-architecture.md</code> (G0 draft, 2026-10-29), the README and the code in <code>apps/</code> and <code>libs/</code>.</p>
+</div></header>
+<div class="layout">
+<nav class="toc" aria-label="Contents"><h2>Contents</h2><ol>
+<li><a href="#overview">1. Overview</a><ol><li><a href="#constraints">Constraints</a></li><li><a href="#who">Who runs what</a></li></ol></li>
+<li><a href="#architecture">2. Architecture</a><ol><li><a href="#connections">Connections</a></li><li><a href="#credentials">Credentials</a></li></ol></li>
+<li><a href="#deployment">3. Deployment</a></li>
+<li><a href="#flows">4. Flows</a><ol>
+<li><a href="#flow-login">a. Agent login</a></li>
+<li><a href="#flow-secret">b. Secret entry</a></li>
+<li><a href="#flow-publish">c. Publish</a></li>
+<li><a href="#flow-consume">d. Consume</a></li>
+<li><a href="#flow-waltid">e. walt.id login</a></li>
+<li><a href="#flow-compute">f. Compute</a></li></ol></li>
+<li><a href="#concurrency">5. Concurrency</a></li>
+<li><a href="#security">6. Security model</a><ol>
+<li><a href="#never">Agent never reads a secret</a></li>
+<li><a href="#signer-policy">Signer policy</a></li>
+<li><a href="#spend">Spend caps</a></li>
+<li><a href="#audit">Audit</a></li>
+<li><a href="#threats">Threat model</a></li>
+<li><a href="#findings">Open findings</a></li>
+<li><a href="#gates">Gates</a></li></ol></li>
+</ol></nav>
+<main>
+
+<section id="overview">
+<h2>1. Overview</h2>
+<p>An organisation wants its people to let AI agents (Claude Code, Claude Desktop, IDE agents) publish data from Nextcloud to an Ocean Enterprise data space and buy or compute on other parties' assets. nautilus does the Ocean work, but it needs a wallet, node access, Gaia-X credentials and, for publishing, file credentials. None of those may end up in a model's context, because the model reads untrusted text (DDO metadata, file contents, policy-server errors) and can be prompt-injected.</p>
+<p>nautilus-mcp is a <b>remote MCP server</b> (the gateway) plus a small <b>signer</b>. The gateway turns every write into a job a human confirms in the browser; a queue worker then runs nautilus with a signer-backed wallet. The agent only sees opaque references: job ids, <code>secretRef</code>s, DIDs and Nextcloud paths.</p>
+
+<h3 id="constraints">The six constraints</h3>
+<div class="cards">
+<div class="card"><b>Shared organisation wallet</b><span>One wallet signs every transaction and logs in to walt.id. Concurrency must be handled centrally.</span></div>
+<div class="card"><b>No secrets to the agent</b><span>Passwords, tokens, share passwords, signed URLs, VCs and keys never reach a tool result, error, job result or log.</span></div>
+<div class="card"><b>Audit per Keycloak user</b><span>Every operation is attributed to the human (<code>sub</code>, username, client) who asked and confirmed it.</span></div>
+<div class="card"><b>Nextcloud data</b><span>Publish from a group folder; downloads and compute results land in the user's inbox.</span></div>
+<div class="card"><b>Simple deployment, existing Keycloak</b><span>No new realm, no experimental flags: a public PKCE client, Audience mappers, client credentials.</span></div>
+<div class="card"><b>No HSM</b><span>Software custody in OpenBao with a secp256k1 plugin, a hardened host and a small hot-wallet balance.</span></div>
+</div>
+
+<h3 id="who">Who runs what</h3>
+<div class="tw"><table><thead><tr><th>Component</th><th>Operator</th><th>Notes</th></tr></thead><tbody><tr><td>gateway, signer, OpenBao, Postgres</td><td><span class="tag c">customer</span></td><td>Helm chart <code>charts/nautilus-mcp</code>, <code>waltidProxy.enabled: false</code>. Key custody stays with the customer.</td></tr><tr><td>Keycloak, Nextcloud</td><td><span class="tag c">customer (existing)</span></td><td>Three clients and four client roles added to the existing realm.</td></tr><tr><td>walt.id wallet-api + route-allowlist proxy</td><td><span class="tag v">vendor</span></td><td>Holds the Gaia-X credentials and the did:web key. The gateway logs in with a web3 signature produced by the signer (“signer login”); there is no shared secret.</td></tr><tr><td>ocean-node, policy-server, chain RPC</td><td><span class="tag e">external</span></td><td>Publishing only to org-run nodes (<code>TRUSTED_NODES</code>); presentations only to <code>TRUSTED_VERIFIERS</code>.</td></tr></tbody></table></div>
+<div class="callout"><b>Key custody.</b> The org key lives in OpenBao through our own maintained plugin <code>openbao-plugin-secp256k1</code> (a fork of the Kaleido / pelipas lineage, Apache-2.0, ported to the OpenBao SDK). Its API is <code>POST keys</code> (generate inside OpenBao), <code>GET keys/&lt;address&gt;</code> and <code>POST keys/&lt;address&gt;/sign {digest}</code> returning <code>r||s||v</code>. There is no import and no export. The signer computes every digest itself after its policy check.</div>
+</section>
+
+<section id="architecture">
+<h2>2. Architecture and trust boundaries</h2>
+<p>The gateway scales horizontally and holds no signing credential. The signer is the only component with OpenBao signing access, runs as one replica and owns the wallet's nonces. Every pod sits behind default-deny NetworkPolicies; only the gateway reaches the signer, over mTLS.</p>
+<div class="legend">
+<span><i class="sw cust"></i>customer-run</span>
+<span><i class="sw vend"></i>vendor-run</span>
+<span><i class="sw ext"></i>external / third party</span>
+<span><i class="sw agent"></i>user side (agent host, browser)</span>
+<span><i class="sw np"></i>NetworkPolicy boundary</span>
+<span><i class="ln-sw m"></i>mTLS</span>
+<span><i class="ln-sw"></i>call</span>
+<span><i class="ln-sw d"></i>fetch / read</span>
+</div>
+<figure class="diagram"><div class="scroll"><svg class="dg" role="img" aria-label="nautilus-mcp component architecture and trust boundaries" viewBox="0 0 1284 700" width="1284" height="700" xmlns="http://www.w3.org/2000/svg"><title>nautilus-mcp component architecture and trust boundaries</title>
+<rect class="zone" x="16" y="112" width="216" height="330" rx="12"/><text class="z-lbl zone-t" x="28" y="130" text-anchor="start">User side</text>
+<rect class="zone" x="262" y="14" width="598" height="110" rx="12"/><text class="z-lbl zone-t" x="274" y="32" text-anchor="start">Customer: existing services</text>
+<rect class="zone" x="262" y="150" width="598" height="530" rx="12"/><text class="z-lbl zone-t" x="274" y="168" text-anchor="start">Customer Kubernetes namespace (default-deny)</text>
+<rect class="zone" x="892" y="150" width="362" height="256" rx="12"/><text class="z-lbl zone-t" x="1242" y="168" text-anchor="end">External / third party</text>
+<rect class="zone-v" x="892" y="440" width="362" height="240" rx="12"/><text class="z-lbl zone-v-t" x="1242" y="458" text-anchor="end">Vendor-hosted</text>
+<rect class="zone-np" x="598" y="184" width="246" height="182" rx="12"/><text class="z-lbl zone-np-t" x="610" y="202" text-anchor="start">NetworkPolicy: from gateway only</text>
+<rect class="bx-agent" x="34" y="150" width="182" height="118" rx="8"/>
+<text class="b-title" x="46" y="172">Agent host</text>
+<text class="b-line" x="46" y="192">Claude Code / Desktop, IDE</text>
+<text class="b-line" x="46" y="209">MCP client + LLM</text>
+<text class="b-line" x="46" y="226">untrusted (prompt injection)</text>
+<text class="b-holds" x="46" y="256">holds: user access token</text>
+<rect class="bx-agent" x="34" y="304" width="182" height="118" rx="8"/>
+<text class="b-title" x="46" y="326">Human in a browser</text>
+<text class="b-line" x="46" y="346">confirm page</text>
+<text class="b-line" x="46" y="363">secret page, admin page</text>
+<text class="b-holds" x="46" y="410">holds: Keycloak web session</text>
+<rect class="bx-cust" x="280" y="40" width="268" height="70" rx="8"/>
+<text class="b-title" x="292" y="62">Keycloak (existing realm)</text>
+<text class="b-line" x="292" y="82">3 clients · roles ocean:read/publish/…</text>
+<rect class="bx-cust" x="574" y="40" width="268" height="70" rx="8"/>
+<text class="b-title" x="586" y="62">Nextcloud</text>
+<text class="b-line" x="586" y="82">publish group folder · user inboxes</text>
+<rect class="bx-cust" x="280" y="192" width="282" height="258" rx="8"/>
+<text class="b-title" x="292" y="214">gateway  (Deployment + HPA)</text>
+<text class="b-line" x="292" y="234">/mcp  MCP Streamable HTTP (OAuth RS)</text>
+<text class="b-line" x="292" y="251">/.well-known/oauth-protected-resource</text>
+<text class="b-line" x="292" y="268">pages  /confirm  /secrets  /admin</text>
+<text class="b-line" x="292" y="285">job queue worker (1 writer per wallet)</text>
+<text class="b-line" x="292" y="302">output guard · audit interceptor</text>
+<text class="b-line" x="292" y="319">no signing credential</text>
+<text class="b-holds" x="292" y="406">holds: KC client secrets, NC app pwd,</text>
+<text class="b-holds" x="292" y="422">mTLS client cert, Bao role (KV only),</text>
+<text class="b-holds" x="292" y="438">walt.id session (memory only)</text>
+<rect class="bx-cust" x="614" y="214" width="214" height="138" rx="8"/>
+<text class="b-title" x="626" y="236">signer  (1 replica)</text>
+<text class="b-line" x="626" y="256">/api/v1 · transaction policy</text>
+<text class="b-line" x="626" y="273">nonce owner · daily caps</text>
+<text class="b-line" x="626" y="290">computes every digest</text>
+<text class="b-holds" x="626" y="324">holds: mTLS server cert,</text>
+<text class="b-holds" x="626" y="340">Bao role (sign only)</text>
+<rect class="bx-cust" x="598" y="404" width="246" height="150" rx="8"/>
+<text class="b-title" x="610" y="426">OpenBao</text>
+<text class="b-line" x="610" y="446">secp256k1 plugin (own fork)</text>
+<text class="b-line" x="610" y="463">  POST keys · GET keys/&lt;addr&gt;</text>
+<text class="b-line" x="610" y="480">  POST keys/&lt;addr&gt;/sign {digest}</text>
+<text class="b-line" x="610" y="497">  no import · no export</text>
+<text class="b-line" x="610" y="514">KV v2 nautilus-secrets</text>
+<text class="b-holds" x="610" y="542">holds: org key A1, secret values</text>
+<rect class="bx-cust" x="280" y="494" width="282" height="166" rx="8"/>
+<text class="b-title" x="292" y="516">Postgres</text>
+<text class="b-line" x="292" y="536">jobs · idempotency keys</text>
+<text class="b-line" x="292" y="553">secret metadata · shares</text>
+<text class="b-line" x="292" y="570">audit_events (hash chain)</text>
+<text class="b-line" x="292" y="587">roles: nautilus_app,</text>
+<text class="b-line" x="292" y="604">  audit_writer (INSERT only), audit_reader</text>
+<text class="b-holds" x="292" y="648">holds: no live credential</text>
+<rect class="bx-ext" x="910" y="188" width="326" height="110" rx="8"/>
+<text class="b-title" x="922" y="210">ocean-node · policy-server</text>
+<text class="b-line" x="922" y="230">org-run for publishing (TRUSTED_NODES)</text>
+<text class="b-line" x="922" y="247">encrypts files object · indexer</text>
+<text class="b-line" x="922" y="264">walt.id verifier (TRUSTED_VERIFIERS)</text>
+<rect class="bx-ext" x="910" y="320" width="326" height="70" rx="8"/>
+<text class="b-title" x="922" y="342">Chain RPC</text>
+<text class="b-line" x="922" y="362">broadcast · receipts · nonces</text>
+<rect class="bx-vend" x="910" y="478" width="326" height="84" rx="8"/>
+<text class="b-title" x="922" y="500">Route-allowlist proxy</text>
+<text class="b-line" x="922" y="520">web3 login · metadata · match ·</text>
+<text class="b-line" x="922" y="537">present · import · logout</text>
+<rect class="bx-vend" x="910" y="586" width="326" height="76" rx="8"/>
+<text class="b-title" x="922" y="608">walt.id wallet-api</text>
+<text class="b-line" x="922" y="628">Gaia-X VCs (A2) · did:web key (A3)</text>
+<path class="ln" d="M110 150 V92 H277" fill="none" marker-end="url(#mk-call)"/>
+<circle class="a-badge" cx="160" cy="92" r="11"/><text class="a-num" x="160" y="96.5" text-anchor="middle">1</text>
+<path class="ln" d="M34 380 H23 V60 H277" fill="none" marker-end="url(#mk-call)"/>
+<circle class="a-badge" cx="23" cy="290" r="11"/><text class="a-num" x="23" y="294.5" text-anchor="middle">2</text>
+<path class="ln" d="M216 216 H277" fill="none" marker-end="url(#mk-call)"/>
+<circle class="a-badge" cx="248" cy="216" r="11"/><text class="a-num" x="248" y="220.5" text-anchor="middle">3</text>
+<path class="ln" d="M216 362 H277" fill="none" marker-end="url(#mk-call)"/>
+<circle class="a-badge" cx="248" cy="362" r="11"/><text class="a-num" x="248" y="366.5" text-anchor="middle">4</text>
+<path class="ln" d="M400 192 V113" fill="none" marker-end="url(#mk-call)"/>
+<circle class="a-badge" cx="400" cy="150" r="11"/><text class="a-num" x="400" y="154.5" text-anchor="middle">5</text>
+<path class="ln" d="M500 192 V134 H700 V113" fill="none" marker-end="url(#mk-call)"/>
+<circle class="a-badge" cx="640" cy="134" r="11"/><text class="a-num" x="640" y="138.5" text-anchor="middle">6</text>
+<path class="ln-mtls" d="M562 288 H611" fill="none" marker-end="url(#mk-mtls)"/>
+<circle class="a-badge" cx="586" cy="270" r="11"/><text class="a-num" x="586" y="274.5" text-anchor="middle">7</text>
+<path class="ln" d="M720 352 V401" fill="none" marker-end="url(#mk-call)"/>
+<circle class="a-badge" cx="720" cy="378" r="11"/><text class="a-num" x="720" y="382.5" text-anchor="middle">8</text>
+<path class="ln" d="M562 414 H595" fill="none" marker-end="url(#mk-call)"/>
+<circle class="a-badge" cx="578" cy="414" r="11"/><text class="a-num" x="578" y="418.5" text-anchor="middle">9</text>
+<path class="ln" d="M420 450 V491" fill="none" marker-end="url(#mk-call)"/>
+<circle class="a-badge" cx="420" cy="472" r="11"/><text class="a-num" x="420" y="476.5" text-anchor="middle">10</text>
+<path class="ln" d="M828 240 H872 V355 H907" fill="none" marker-end="url(#mk-call)"/>
+<circle class="a-badge" cx="872" cy="300" r="11"/><text class="a-num" x="872" y="304.5" text-anchor="middle">11</text>
+<path class="ln" d="M545 192 V145 H1030 V185" fill="none" marker-end="url(#mk-call)"/>
+<circle class="a-badge" cx="960" cy="145" r="11"/><text class="a-num" x="960" y="149.5" text-anchor="middle">12</text>
+<path class="ln" d="M562 440 H582 V668 H876 V520 H907" fill="none" marker-end="url(#mk-call)"/>
+<circle class="a-badge" cx="582" cy="600" r="11"/><text class="a-num" x="582" y="604.5" text-anchor="middle">13</text>
+<path class="ln-dash" d="M1150 188 V68 H845" fill="none" marker-end="url(#mk-call)"/>
+<circle class="a-badge" cx="1150" cy="120" r="11"/><text class="a-num" x="1150" y="124.5" text-anchor="middle">14</text>
+<path class="ln-dash" d="M1073 298 V317" fill="none" marker-end="url(#mk-call)"/>
+<path class="ln" d="M1073 562 V583" fill="none" marker-end="url(#mk-call)"/>
+<circle class="a-badge" cx="1100" cy="572" r="11"/><text class="a-num" x="1100" y="576.5" text-anchor="middle">15</text>
+<path class="ln" d="M1236 624 H1262 V250 H1239" fill="none" marker-end="url(#mk-call)"/>
+<circle class="a-badge" cx="1262" cy="430" r="11"/><text class="a-num" x="1262" y="434.5" text-anchor="middle">16</text>
+</svg></div>
+<figcaption>Numbers refer to the connection table below. The vendor proxy is the only public entry to the hosted wallet.</figcaption></figure>
+
+<h3 id="connections">Connections</h3>
+<div class="tw"><table><thead><tr><th>#</th><th>From → to</th><th>Protocol and authentication</th></tr></thead><tbody><tr><td>1</td><td>Agent host → Keycloak</td><td>OAuth 2.1 authorization code + PKCE, public client <code>nautilus-mcp-client</code></td></tr><tr><td>2</td><td>Browser → Keycloak</td><td>Interactive login (agent authorize URL, and the gateway pages via <code>nautilus-mcp-gateway</code>)</td></tr><tr><td>3</td><td>Agent host → gateway <code>/mcp</code></td><td>MCP Streamable HTTP; Bearer token with <code>aud=nautilus-mcp-gateway</code>, <code>azp</code> in <code>KEYCLOAK_MCP_ALLOWED_CLIENTS</code></td></tr><tr><td>4</td><td>Browser → gateway pages</td><td>HTTPS, Keycloak web session (1 h), CSRF token, same <code>sub</code> as the requester</td></tr><tr><td>5</td><td>gateway → Keycloak</td><td>Discovery / JWKS; client credentials as <code>nautilus-signer-caller</code>; code exchange for the pages</td></tr><tr><td>6</td><td>gateway → Nextcloud</td><td>WebDAV + OCS Share API as service account <code>ocean-publisher</code> (app password)</td></tr><tr><td>7</td><td>gateway → signer</td><td><b>mTLS</b> client certificate + Bearer (<code>aud=nautilus-signer</code>, <code>azp=nautilus-signer-caller</code>), <code>X-Request-Id</code>, <code>X-On-Behalf-Of</code></td></tr><tr><td>8</td><td>signer → OpenBao</td><td>Kubernetes auth (SA <code>&lt;release&gt;-signer</code>) → <code>POST keys/&lt;address&gt;/sign {digest}</code> only</td></tr><tr><td>9</td><td>gateway → OpenBao</td><td>Kubernetes auth (SA <code>&lt;release&gt;-gateway</code>) → KV v2 only; every <code>secp/</code> path denied; audit anchors write-once</td></tr><tr><td>10</td><td>gateway → Postgres</td><td>TLS <code>verify-full</code>; roles <code>nautilus_app</code>, <code>audit_writer</code> (INSERT only), <code>audit_reader</code></td></tr><tr><td>11</td><td>signer → chain RPC</td><td>Raw transaction broadcast, receipts, nonce reads</td></tr><tr><td>12</td><td>gateway → ocean-node</td><td>nautilus: reads in parallel, writes through the queue; node requests signed through the signer</td></tr><tr><td>13</td><td>gateway → vendor proxy</td><td>HTTPS to the vendor range only (<code>networkPolicy.externalEgress.cidrs</code>); web3 session token in memory</td></tr><tr><td>14</td><td>ocean-node → Nextcloud</td><td>Node fetches the public share with the Basic-auth header it decrypted (dashed: not a gateway connection)</td></tr><tr><td>15</td><td>proxy → walt.id</td><td>Only allowlisted routes; key export / sign and credential deletion denied</td></tr><tr><td>16</td><td>walt.id → verifier</td><td>Verifiable presentation to the allowlisted <code>response_uri</code></td></tr></tbody></table></div>
+
+<h3 id="credentials">Who holds which credential</h3>
+<div class="tw"><table><thead><tr><th>Component</th><th>Credentials it holds</th><th>Does not hold</th></tr></thead><tbody><tr><td>Agent host</td><td>The user's short-lived Keycloak access token</td><td>Any secret, signed URL, share password or VC</td></tr><tr><td>gateway</td><td>Keycloak gateway and signer-caller client secrets, <code>SESSION_SECRET</code>, DB URLs, Nextcloud app password, S3 keys, RPC URL, mTLS client cert; in memory only: walt.id session, resolved secrets during a job</td><td>Any signing access (OpenBao policy denies <code>secp/</code>)</td></tr><tr><td>signer</td><td>mTLS server cert, OpenBao role allowing only <code>sign</code> on one address, RPC URL</td><td>Client secrets for Nextcloud, KV access</td></tr><tr><td>OpenBao</td><td>Org key A1 (generated inside the plugin), user secrets, share passwords, audit anchors</td><td>Nothing it exports: the plugin has no import and no export</td></tr><tr><td>Postgres</td><td>Jobs, secret <i>metadata</i>, share ids, audit chain</td><td>Live credentials or session tokens</td></tr><tr><td>Vendor walt.id</td><td>Gaia-X credentials A2, did:web key A3</td><td>Any shared secret with the customer; the org key</td></tr></tbody></table></div>
+</section>
+
+<section id="deployment">
+<h2>3. Deployment view</h2>
+<p>Both apps ship in one image (gateway by default, signer and CLI by argument). The chart refuses to render in production without an image digest or TLS, and <code>values.schema.json</code> rejects secret keys in <code>config</code> sections; secrets are mounted as files (<code>&lt;KEY&gt;_FILE</code>).</p>
+<div class="legend"><span><i class="ln-sw n"></i>allowed by NetworkPolicy (port)</span><span><i class="ln-sw m"></i>mTLS</span><span><i class="sw cust"></i>customer-run</span><span><i class="sw ext"></i>outside the namespace</span><span><i class="sw vend"></i>vendor</span></div>
+<figure class="diagram"><div class="scroll"><svg class="dg" role="img" aria-label="Kubernetes deployment layout" viewBox="0 0 1176 590" width="1176" height="590" xmlns="http://www.w3.org/2000/svg"><title>Kubernetes deployment layout</title>
+<rect class="zone" x="16" y="14" width="908" height="560" rx="12"/><text class="z-lbl zone-t" x="28" y="32" text-anchor="start">Namespace nautilus-mcp · Helm chart charts/nautilus-mcp · NetworkPolicy default-deny (ingress + egress)</text>
+<rect class="bx-ext" x="40" y="70" width="170" height="92" rx="8"/>
+<text class="b-title" x="52" y="92">Ingress controller</text>
+<text class="b-line" x="52" y="112">TLS (cert-manager)</text>
+<text class="b-line" x="52" y="129">the only Ingress</text>
+<rect class="bx-cust" x="270" y="56" width="300" height="216" rx="8"/>
+<text class="b-title" x="282" y="78">Deployment gateway</text>
+<text class="b-line" x="282" y="98">HPA (scales horizontally)</text>
+<text class="b-line" x="282" y="115">PodDisruptionBudget</text>
+<text class="b-line" x="282" y="132">Service :3000 · SA &lt;release&gt;-gateway</text>
+<rect class="pod" x="286" y="168" width="84" height="40" rx="5"/><text class="b-line" x="328" y="193" text-anchor="middle">pod 1</text>
+<rect class="pod" x="380" y="168" width="84" height="40" rx="5"/><text class="b-line" x="422" y="193" text-anchor="middle">pod 2</text>
+<rect class="pod" x="474" y="168" width="84" height="40" rx="5"/><text class="b-line" x="516" y="193" text-anchor="middle">pod 3</text>
+<text class="b-holds" x="282" y="236">one replica holds the writer lock</text>
+<text class="b-holds" x="282" y="254">(pg_try_advisory_lock per wallet)</text>
+<rect class="bx-cust" x="640" y="56" width="260" height="172" rx="8"/>
+<text class="b-title" x="652" y="78">Deployment signer</text>
+<text class="b-line" x="652" y="98">replicas: 1</text>
+<text class="b-line" x="652" y="115">strategy: Recreate</text>
+<text class="b-line" x="652" y="132">ClusterIP :3001 (mTLS only)</text>
+<text class="b-line" x="652" y="149">ConfigMap: tx policy</text>
+<text class="b-line" x="652" y="166">SA &lt;release&gt;-signer</text>
+<rect class="bx-cust" x="640" y="312" width="260" height="168" rx="8"/>
+<text class="b-title" x="652" y="334">OpenBao</text>
+<text class="b-line" x="652" y="354">bundled chart (HA Raft x3)</text>
+<text class="b-line" x="652" y="371">  or existingOpenBao.address</text>
+<text class="b-line" x="652" y="388">KMS auto-unseal / Shamir 3-of-5</text>
+<text class="b-line" x="652" y="405">plugin pinned by sha256</text>
+<text class="b-line" x="652" y="422">k8s auth: 2 roles, 2 SAs</text>
+<rect class="bx-cust" x="270" y="352" width="300" height="128" rx="8"/>
+<text class="b-title" x="282" y="374">Postgres</text>
+<text class="b-line" x="282" y="394">CloudNativePG Cluster</text>
+<text class="b-line" x="282" y="411">  or external</text>
+<text class="b-line" x="282" y="428">sslmode=verify-full</text>
+<text class="b-line" x="282" y="445">migrations: drizzle-kit (SQL)</text>
+<rect class="bx-cust" x="40" y="252" width="170" height="128" rx="8"/>
+<text class="b-title" x="52" y="274">Hooks and tests</text>
+<text class="b-line" x="52" y="294">Job migrate</text>
+<text class="b-line" x="52" y="311">  (pre-install/upgrade)</text>
+<text class="b-line" x="52" y="328">Job keycloak-setup (opt.)</text>
+<text class="b-line" x="52" y="345">helm test: cli.js doctor</text>
+<rect class="bx-cust" x="40" y="410" width="170" height="104" rx="8"/>
+<text class="b-title" x="52" y="432">cert-manager</text>
+<text class="b-line" x="52" y="452">Issuers + Certificates</text>
+<text class="b-line" x="52" y="469">signer server cert,</text>
+<text class="b-line" x="52" y="486">gateway client cert</text>
+<rect class="bx-ext" x="948" y="56" width="210" height="172" rx="8"/>
+<text class="b-title" x="960" y="78">Egress 443 (gateway)</text>
+<text class="b-line" x="960" y="98">Keycloak, Nextcloud,</text>
+<text class="b-line" x="960" y="115">ocean-node, RPC,</text>
+<text class="b-line" x="960" y="132">vendor walt.id</text>
+<text class="b-line" x="960" y="149">externalEgress.cidrs</text>
+<text class="b-line" x="960" y="166">(private ranges excluded)</text>
+<rect class="bx-ext" x="948" y="312" width="210" height="112" rx="8"/>
+<text class="b-title" x="960" y="334">Egress 443 (signer)</text>
+<text class="b-line" x="960" y="354">chain RPC</text>
+<text class="b-line" x="960" y="371">Keycloak (JWKS)</text>
+<text class="b-line" x="960" y="388">DNS</text>
+<rect class="bx-vend" x="948" y="452" width="210" height="82" rx="8"/>
+<text class="b-title" x="960" y="474">walt.id proxy</text>
+<text class="b-line" x="960" y="494">waltidProxy.enabled: false</text>
+<text class="b-line" x="960" y="511">(vendor runs it)</text>
+<path class="ln-np" d="M210 116 H267" fill="none" marker-end="url(#mk-np)"/>
+<text class="a-lbl" x="238" y="108" text-anchor="middle">:3000</text>
+<path class="ln-mtls" d="M570 112 H637" fill="none" marker-end="url(#mk-mtls)"/>
+<text class="a-lbl" x="604" y="104" text-anchor="middle">:3001</text>
+<text class="a-lbl" x="604" y="130" text-anchor="middle">mTLS</text>
+<path class="ln-np" d="M770 228 V309" fill="none" marker-end="url(#mk-np)"/>
+<text class="a-lbl" x="778" y="272" text-anchor="start">:8200 sign</text>
+<path class="ln-np" d="M570 250 H604 V400 H637" fill="none" marker-end="url(#mk-np)"/>
+<text class="a-lbl" x="598" y="330" text-anchor="end">:8200 KV</text>
+<path class="ln-np" d="M420 272 V349" fill="none" marker-end="url(#mk-np)"/>
+<text class="a-lbl" x="428" y="316" text-anchor="start">:5432</text>
+<path class="ln-np" d="M210 300 H240 V420 H267" fill="none" marker-end="url(#mk-np)"/>
+<text class="a-lbl" x="236" y="401" text-anchor="end">:5432</text>
+<path class="ln-np" d="M570 74 H610 V40 H1050 V53" fill="none" marker-end="url(#mk-np)"/>
+<path class="ln-np" d="M900 200 H924 V360 H945" fill="none" marker-end="url(#mk-np)"/>
+</svg></div>
+<figcaption>Restricted pod security everywhere: non-root, read-only root filesystem, <code>seccompProfile: RuntimeDefault</code>, all capabilities dropped, only a projected OpenBao-audience ServiceAccount token.</figcaption></figure>
+<div class="tw"><table><thead><tr><th>Object</th><th>Setting</th><th>Why</th></tr></thead><tbody><tr><td>gateway Deployment</td><td>HPA, PDB, the only Ingress</td><td>Stateless MCP (2026-07-28 revision has no session id); the queue is in Postgres</td></tr><tr><td>signer Deployment</td><td><code>replicas: 1</code>, <code>strategy: Recreate</code>, ClusterIP</td><td>It owns the nonces; Recreate guarantees two signers never run at once. On start it re-reads the nonce from the chain</td></tr><tr><td>OpenBao</td><td>Existing instance or bundled chart (HA Raft ×3); KMS auto-unseal or Shamir 3-of-5</td><td>Two Kubernetes auth roles bound to two ServiceAccounts: gateway (KV only), signer (sign on one address)</td></tr><tr><td>Postgres</td><td>External or CloudNativePG; migration Job before install/upgrade</td><td>Runtime roles get only the grants they need; audit table is append-only</td></tr><tr><td>NetworkPolicies</td><td>default-deny; gateway ingress from the ingress controller; signer ingress from gateway only; egress to DNS, Postgres, OpenBao and 443 where needed</td><td>OpenBao paths cannot be filtered at L4, so the OpenBao policy is the path restriction</td></tr></tbody></table></div>
+</section>
+
+<section id="flows">
+<h2>4. Main flows</h2>
+<p>Numbered sequence diagrams. Wide diagrams scroll inside their frame.</p>
+<div class="legend">
+<span><i class="sw cust"></i>customer-run</span>
+<span><i class="sw vend"></i>vendor-run</span>
+<span><i class="sw ext"></i>external</span>
+<span><i class="sw agent"></i>user side</span>
+<span><i class="ln-sw"></i>request</span>
+<span><i class="ln-sw d"></i>response</span>
+<span><i class="ln-sw s"></i>carries a secret (never to the agent)</span>
+</div>
+
+<h3 id="flow-login">a. Agent login (OAuth 2.1 with Keycloak)</h3>
+<p>The agent host discovers Keycloak from the gateway's RFC 9728 metadata, then runs the authorization-code flow with PKCE as the pre-registered public client. The Audience mapper puts the gateway into <code>aud</code> (instead of the experimental <code>resource</code> parameter).</p>
+<figure class="diagram"><div class="scroll"><svg class="dg" role="img" aria-label="Agent login sequence" viewBox="0 0 963 761" width="963" height="761" xmlns="http://www.w3.org/2000/svg"><title>Agent login sequence</title>
+<line class="sq-life" x1="95" y1="62" x2="95" y2="755"/>
+<line class="sq-life" x1="325" y1="62" x2="325" y2="755"/>
+<line class="sq-life" x1="555" y1="62" x2="555" y2="755"/>
+<line class="sq-life" x1="775" y1="62" x2="775" y2="755"/>
+<rect class="bx-agent" x="16" y="12" width="158" height="48" rx="6"/>
+<text class="sq-head" x="95" y="32" text-anchor="middle">Agent host</text>
+<text class="sq-sub" x="95" y="50" text-anchor="middle">MCP client</text>
+<rect class="bx-agent" x="246" y="12" width="158" height="48" rx="6"/>
+<text class="sq-head" x="325" y="32" text-anchor="middle">Browser</text>
+<text class="sq-sub" x="325" y="50" text-anchor="middle">the human</text>
+<rect class="bx-cust" x="476" y="12" width="158" height="48" rx="6"/>
+<text class="sq-head" x="555" y="32" text-anchor="middle">gateway</text>
+<text class="sq-sub" x="555" y="50" text-anchor="middle">/mcp · resource server</text>
+<rect class="bx-cust" x="696" y="12" width="158" height="48" rx="6"/>
+<text class="sq-head" x="775" y="32" text-anchor="middle">Keycloak</text>
+<text class="sq-sub" x="775" y="50" text-anchor="middle">existing realm</text>
+<line class="ar-call" x1="95" y1="111" x2="552" y2="111" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="112" cy="95.5" r="11"/>
+<text class="sq-num" x="112" y="100" text-anchor="middle">1</text>
+<text class="sq-lbl" x="128" y="100">POST /mcp (no token)</text>
+<line class="ar-reply" x1="555" y1="167" x2="98" y2="167" marker-end="url(#mk-open)"/>
+<circle class="sq-badge" cx="112" cy="134.5" r="11"/>
+<text class="sq-num" x="112" y="139" text-anchor="middle">2</text>
+<text class="sq-lbl" x="128" y="139">401 WWW-Authenticate: Bearer</text>
+<text class="sq-lbl" x="128" y="156">resource_metadata=&quot;.../.well-known/oauth-protected-resource/mcp&quot;</text>
+<line class="ar-call" x1="95" y1="206" x2="552" y2="206" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="112" cy="190.5" r="11"/>
+<text class="sq-num" x="112" y="195" text-anchor="middle">3</text>
+<text class="sq-lbl" x="128" y="195">GET protected resource metadata (RFC 9728)</text>
+<line class="ar-reply" x1="555" y1="245" x2="98" y2="245" marker-end="url(#mk-open)"/>
+<circle class="sq-badge" cx="112" cy="229.5" r="11"/>
+<text class="sq-num" x="112" y="234" text-anchor="middle">4</text>
+<text class="sq-lbl" x="128" y="234">resource = PUBLIC_URL/mcp, authorization_servers = [KEYCLOAK_ISSUER]</text>
+<line class="ar-call" x1="95" y1="284" x2="772" y2="284" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="112" cy="268.5" r="11"/>
+<text class="sq-num" x="112" y="273" text-anchor="middle">5</text>
+<text class="sq-lbl" x="128" y="273">GET authorization server metadata (discovery)</text>
+<line class="ar-call" x1="95" y1="340" x2="322" y2="340" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="112" cy="307.5" r="11"/>
+<text class="sq-num" x="112" y="312" text-anchor="middle">6</text>
+<text class="sq-lbl" x="128" y="312">open authorize URL: client_id=nautilus-mcp-client (public),</text>
+<text class="sq-lbl" x="128" y="329">code_challenge (S256), state, loopback redirect_uri</text>
+<line class="ar-call" x1="325" y1="379" x2="772" y2="379" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="342" cy="363.5" r="11"/>
+<text class="sq-num" x="342" y="368" text-anchor="middle">7</text>
+<text class="sq-lbl" x="358" y="368">user signs in (existing realm, SSO / MFA as configured)</text>
+<line class="ar-reply" x1="775" y1="418" x2="328" y2="418" marker-end="url(#mk-open)"/>
+<circle class="sq-badge" cx="342" cy="402.5" r="11"/>
+<text class="sq-num" x="342" y="407" text-anchor="middle">8</text>
+<text class="sq-lbl" x="358" y="407">302 to redirect_uri with code</text>
+<line class="ar-reply" x1="325" y1="457" x2="98" y2="457" marker-end="url(#mk-open)"/>
+<circle class="sq-badge" cx="112" cy="441.5" r="11"/>
+<text class="sq-num" x="112" y="446" text-anchor="middle">9</text>
+<text class="sq-lbl" x="128" y="446">code arrives at the agent host&#x27;s loopback listener</text>
+<line class="ar-call" x1="95" y1="496" x2="772" y2="496" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="112" cy="480.5" r="11"/>
+<text class="sq-num" x="112" y="485" text-anchor="middle">10</text>
+<text class="sq-lbl" x="128" y="485">POST token: code + code_verifier</text>
+<line class="ar-reply" x1="775" y1="552" x2="98" y2="552" marker-end="url(#mk-open)"/>
+<circle class="sq-badge" cx="112" cy="519.5" r="11"/>
+<text class="sq-num" x="112" y="524" text-anchor="middle">11</text>
+<text class="sq-lbl" x="128" y="524">access token: aud=nautilus-mcp-gateway (Audience mapper),</text>
+<text class="sq-lbl" x="128" y="541">azp=nautilus-mcp-client, client roles ocean:*</text>
+<line class="ar-call" x1="95" y1="591" x2="552" y2="591" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="112" cy="575.5" r="11"/>
+<text class="sq-num" x="112" y="580" text-anchor="middle">12</text>
+<text class="sq-lbl" x="128" y="580">POST /mcp  Authorization: Bearer &lt;token&gt;</text>
+<path class="ar-call" d="M555 611 H581 V638 H559" fill="none" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="599" cy="614.5" r="11"/>
+<text class="sq-num" x="599" y="619" text-anchor="middle">13</text>
+<text class="sq-lbl" x="615" y="619">verify signature (JWKS), iss, aud, exp/nbf;</text>
+<text class="sq-lbl" x="615" y="636">azp in KEYCLOAK_MCP_ALLOWED_CLIENTS; map roles</text>
+<rect class="sq-note" x="495" y="654" width="398" height="44" rx="4"/>
+<text class="sq-notetxt" x="505" y="671">stateless: the token is never stored and never forwarded;</text>
+<text class="sq-notetxt" x="505" y="687">the role check runs on every tools/call</text>
+<line class="ar-reply" x1="555" y1="735" x2="98" y2="735" marker-end="url(#mk-open)"/>
+<circle class="sq-badge" cx="112" cy="719.5" r="11"/>
+<text class="sq-num" x="112" y="724" text-anchor="middle">14</text>
+<text class="sq-lbl" x="128" y="724">tool result (role ocean:read / publish / consume / admin)</text>
+</svg></div></figure>
+
+<h3 id="flow-secret">b. Secret entry</h3>
+<p>Used for credentials of URL files (for example an API key in an <code>Authorization</code> header). The value goes from the human's browser straight to OpenBao; the agent gets a reference.</p>
+<figure class="diagram"><div class="scroll"><svg class="dg" role="img" aria-label="Secret entry sequence" viewBox="0 0 1110 866" width="1110" height="866" xmlns="http://www.w3.org/2000/svg"><title>Secret entry sequence</title>
+<line class="sq-life" x1="95" y1="62" x2="95" y2="860"/>
+<line class="sq-life" x1="285" y1="62" x2="285" y2="860"/>
+<line class="sq-life" x1="475" y1="62" x2="475" y2="860"/>
+<line class="sq-life" x1="645" y1="62" x2="645" y2="860"/>
+<line class="sq-life" x1="815" y1="62" x2="815" y2="860"/>
+<line class="sq-life" x1="1005" y1="62" x2="1005" y2="860"/>
+<rect class="bx-agent" x="16" y="12" width="158" height="48" rx="6"/>
+<text class="sq-head" x="95" y="32" text-anchor="middle">Agent host</text>
+<text class="sq-sub" x="95" y="50" text-anchor="middle">MCP client + LLM</text>
+<rect class="bx-cust" x="206" y="12" width="158" height="48" rx="6"/>
+<text class="sq-head" x="285" y="32" text-anchor="middle">gateway</text>
+<text class="sq-sub" x="285" y="50" text-anchor="middle">MCP + secret page</text>
+<rect class="bx-agent" x="396" y="12" width="158" height="48" rx="6"/>
+<text class="sq-head" x="475" y="32" text-anchor="middle">Browser</text>
+<text class="sq-sub" x="475" y="50" text-anchor="middle">the requester</text>
+<rect class="bx-cust" x="566" y="12" width="158" height="48" rx="6"/>
+<text class="sq-head" x="645" y="32" text-anchor="middle">Keycloak</text>
+<text class="sq-sub" x="645" y="50" text-anchor="middle">web login</text>
+<rect class="bx-cust" x="736" y="12" width="158" height="48" rx="6"/>
+<text class="sq-head" x="815" y="32" text-anchor="middle">Postgres</text>
+<text class="sq-sub" x="815" y="50" text-anchor="middle">secret metadata</text>
+<rect class="bx-cust" x="926" y="12" width="158" height="48" rx="6"/>
+<text class="sq-head" x="1005" y="32" text-anchor="middle">OpenBao KV v2</text>
+<text class="sq-sub" x="1005" y="50" text-anchor="middle">nautilus-secrets</text>
+<line class="ar-call" x1="95" y1="111" x2="282" y2="111" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="112" cy="95.5" r="11"/>
+<text class="sq-num" x="112" y="100" text-anchor="middle">1</text>
+<text class="sq-lbl" x="128" y="100">tools/call request_secret {purpose}</text>
+<line class="ar-call" x1="285" y1="150" x2="812" y2="150" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="302" cy="134.5" r="11"/>
+<text class="sq-num" x="302" y="139" text-anchor="middle">2</text>
+<text class="sq-lbl" x="318" y="139">insert request: 256-bit id, owner sub, token hash, expires in 10 min</text>
+<line class="ar-reply" x1="285" y1="206" x2="98" y2="206" marker-end="url(#mk-open)"/>
+<circle class="sq-badge" cx="112" cy="173.5" r="11"/>
+<text class="sq-num" x="112" y="178" text-anchor="middle">3</text>
+<text class="sq-lbl" x="128" y="178">URL-mode elicitation: /secrets/&lt;id&gt;?t=&lt;single-use token&gt;</text>
+<text class="sq-lbl" x="128" y="195">+ data {secretRef: &quot;secret://bao/&lt;id&gt;&quot;, status: pending}</text>
+<line class="ar-call" x1="95" y1="245" x2="472" y2="245" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="112" cy="229.5" r="11"/>
+<text class="sq-num" x="112" y="234" text-anchor="middle">4</text>
+<text class="sq-lbl" x="128" y="234">host shows the URL; the human opens it (not the model)</text>
+<line class="ar-call" x1="475" y1="284" x2="288" y2="284" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="302" cy="268.5" r="11"/>
+<text class="sq-num" x="302" y="273" text-anchor="middle">5</text>
+<text class="sq-lbl" x="318" y="273">GET /secrets/&lt;id&gt;?t=…</text>
+<line class="ar-reply" x1="285" y1="323" x2="472" y2="323" marker-end="url(#mk-open)"/>
+<circle class="sq-badge" cx="302" cy="307.5" r="11"/>
+<text class="sq-num" x="302" y="312" text-anchor="middle">6</text>
+<text class="sq-lbl" x="318" y="312">303 /auth/login (no session yet)</text>
+<line class="ar-call" x1="475" y1="362" x2="642" y2="362" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="492" cy="346.5" r="11"/>
+<text class="sq-num" x="492" y="351" text-anchor="middle">7</text>
+<text class="sq-lbl" x="508" y="351">login, client nautilus-mcp-gateway, PKCE + nonce</text>
+<line class="ar-reply" x1="645" y1="401" x2="478" y2="401" marker-end="url(#mk-open)"/>
+<circle class="sq-badge" cx="492" cy="385.5" r="11"/>
+<text class="sq-num" x="492" y="390" text-anchor="middle">8</text>
+<text class="sq-lbl" x="508" y="390">302 to /auth/callback with code</text>
+<line class="ar-call" x1="475" y1="440" x2="288" y2="440" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="302" cy="424.5" r="11"/>
+<text class="sq-num" x="302" y="429" text-anchor="middle">9</text>
+<text class="sq-lbl" x="318" y="429">GET /auth/callback?code…</text>
+<line class="ar-call" x1="285" y1="479" x2="642" y2="479" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="302" cy="463.5" r="11"/>
+<text class="sq-num" x="302" y="468" text-anchor="middle">10</text>
+<text class="sq-lbl" x="318" y="468">code exchange (PKCE); ID token sub == access token sub</text>
+<path class="ar-call" d="M285 499 H311 V515 H289" fill="none" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="329" cy="502.5" r="11"/>
+<text class="sq-num" x="329" y="507" text-anchor="middle">11</text>
+<text class="sq-lbl" x="345" y="507">session sub == request owner sub? otherwise refuse</text>
+<line class="ar-reply" x1="285" y1="571" x2="472" y2="571" marker-end="url(#mk-open)"/>
+<circle class="sq-badge" cx="302" cy="538.5" r="11"/>
+<text class="sq-num" x="302" y="543" text-anchor="middle">12</text>
+<text class="sq-lbl" x="318" y="543">page with server-generated purpose text; strict CSP, no third-party JS,</text>
+<text class="sq-lbl" x="318" y="560">frame-ancestors none, CSRF token</text>
+<line class="ar-secret" x1="475" y1="610" x2="288" y2="610" marker-end="url(#mk-secret)"/>
+<circle class="sq-badge-s" cx="302" cy="594.5" r="11"/>
+<text class="sq-num" x="302" y="599" text-anchor="middle">13</text>
+<text class="sq-lbl" x="318" y="599">POST value + allowed destination origins (https only)</text>
+<line class="ar-secret" x1="285" y1="649" x2="1002" y2="649" marker-end="url(#mk-secret)"/>
+<circle class="sq-badge-s" cx="302" cy="633.5" r="11"/>
+<text class="sq-num" x="302" y="638" text-anchor="middle">14</text>
+<text class="sq-lbl" x="318" y="638">KV put users/&lt;sha256(sub)&gt;/&lt;id&gt; {value}</text>
+<line class="ar-call" x1="285" y1="688" x2="812" y2="688" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="302" cy="672.5" r="11"/>
+<text class="sq-num" x="302" y="677" text-anchor="middle">15</text>
+<text class="sq-lbl" x="318" y="677">status = set, allowed origins, token hash cleared (single use)</text>
+<line class="ar-reply" x1="285" y1="727" x2="472" y2="727" marker-end="url(#mk-open)"/>
+<circle class="sq-badge" cx="302" cy="711.5" r="11"/>
+<text class="sq-num" x="302" y="716" text-anchor="middle">16</text>
+<text class="sq-lbl" x="318" y="716">&quot;stored&quot;</text>
+<line class="ar-call" x1="95" y1="766" x2="282" y2="766" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="112" cy="750.5" r="11"/>
+<text class="sq-num" x="112" y="755" text-anchor="middle">17</text>
+<text class="sq-lbl" x="128" y="755">list_secrets → metadata only (ref, purpose, status, origins)</text>
+<rect class="sq-note" x="35" y="782" width="1030" height="60" rx="4"/>
+<text class="sq-notetxt" x="45" y="799">Later: publish_asset with headers {Authorization: {secretRef}}. The queue worker calls resolve(ref, {ownerSub, destinationUrl}):</text>
+<text class="sq-notetxt" x="45" y="815">it refuses another owner or an origin not in the list, registers the value with the output guard, and hands it only to nautilus</text>
+<text class="sq-notetxt" x="45" y="831">for node-side encryption.</text>
+</svg></div></figure>
+
+<h3 id="flow-publish">c. Publish from Nextcloud</h3>
+<p>The node-side encryption of the whole <code>files</code> object (URL headers included) is what makes the share password safe in a public DDO, which is why publishing is limited to nodes the organisation runs.</p>
+<figure class="diagram"><div class="scroll"><svg class="dg" role="img" aria-label="Publish from Nextcloud sequence" viewBox="0 0 1668 1366" width="1668" height="1366" xmlns="http://www.w3.org/2000/svg"><title>Publish from Nextcloud sequence</title>
+<line class="sq-life" x1="95" y1="62" x2="95" y2="1360"/>
+<line class="sq-life" x1="245" y1="62" x2="245" y2="1360"/>
+<line class="sq-life" x1="395" y1="62" x2="395" y2="1360"/>
+<line class="sq-life" x1="545" y1="62" x2="545" y2="1360"/>
+<line class="sq-life" x1="695" y1="62" x2="695" y2="1360"/>
+<line class="sq-life" x1="845" y1="62" x2="845" y2="1360"/>
+<line class="sq-life" x1="995" y1="62" x2="995" y2="1360"/>
+<line class="sq-life" x1="1145" y1="62" x2="1145" y2="1360"/>
+<line class="sq-life" x1="1295" y1="62" x2="1295" y2="1360"/>
+<line class="sq-life" x1="1445" y1="62" x2="1445" y2="1360"/>
+<rect class="bx-agent" x="26" y="12" width="138" height="48" rx="6"/>
+<text class="sq-head" x="95" y="32" text-anchor="middle">Agent host</text>
+<text class="sq-sub" x="95" y="50" text-anchor="middle">MCP client</text>
+<rect class="bx-cust" x="176" y="12" width="138" height="48" rx="6"/>
+<text class="sq-head" x="245" y="32" text-anchor="middle">gateway</text>
+<text class="sq-sub" x="245" y="50" text-anchor="middle">tools + pages</text>
+<rect class="bx-agent" x="326" y="12" width="138" height="48" rx="6"/>
+<text class="sq-head" x="395" y="32" text-anchor="middle">Browser</text>
+<text class="sq-sub" x="395" y="50" text-anchor="middle">requester</text>
+<rect class="bx-cust" x="476" y="12" width="138" height="48" rx="6"/>
+<text class="sq-head" x="545" y="32" text-anchor="middle">Postgres</text>
+<text class="sq-sub" x="545" y="50" text-anchor="middle">jobs · audit</text>
+<rect class="bx-cust" x="626" y="12" width="138" height="48" rx="6"/>
+<text class="sq-head" x="695" y="32" text-anchor="middle">queue worker</text>
+<text class="sq-sub" x="695" y="50" text-anchor="middle">in the gateway</text>
+<rect class="bx-cust" x="776" y="12" width="138" height="48" rx="6"/>
+<text class="sq-head" x="845" y="32" text-anchor="middle">Nextcloud</text>
+<text class="sq-sub" x="845" y="50" text-anchor="middle">ocean-publisher</text>
+<rect class="bx-cust" x="926" y="12" width="138" height="48" rx="6"/>
+<text class="sq-head" x="995" y="32" text-anchor="middle">OpenBao</text>
+<text class="sq-sub" x="995" y="50" text-anchor="middle">KV · secp256k1</text>
+<rect class="bx-ext" x="1076" y="12" width="138" height="48" rx="6"/>
+<text class="sq-head" x="1145" y="32" text-anchor="middle">ocean-node</text>
+<text class="sq-sub" x="1145" y="50" text-anchor="middle">org-run</text>
+<rect class="bx-cust" x="1226" y="12" width="138" height="48" rx="6"/>
+<text class="sq-head" x="1295" y="32" text-anchor="middle">signer</text>
+<text class="sq-sub" x="1295" y="50" text-anchor="middle">tx policy</text>
+<rect class="bx-ext" x="1376" y="12" width="138" height="48" rx="6"/>
+<text class="sq-head" x="1445" y="32" text-anchor="middle">Chain RPC</text>
+<text class="sq-sub" x="1445" y="50" text-anchor="middle"></text>
+<line class="sq-div" x1="8" x2="1660" y1="98" y2="98"/>
+<rect class="sq-divpill" x="8" y="87" width="106" height="22" rx="11"/>
+<text class="sq-divtxt" x="18" y="102">1 · Tool call</text>
+<line class="ar-call" x1="95" y1="147" x2="242" y2="147" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="112" cy="131.5" r="11"/>
+<text class="sq-num" x="112" y="136" text-anchor="middle">1</text>
+<text class="sq-lbl" x="128" y="136">publish_asset {nextcloudPath, name, price, allowedAddresses, gaiaX?}</text>
+<path class="ar-call" d="M245 167 H271 V183 H249" fill="none" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="289" cy="170.5" r="11"/>
+<text class="sq-num" x="289" y="175" text-anchor="middle">2</text>
+<text class="sq-lbl" x="305" y="175">role ocean:publish · secret-in-input check · zod</text>
+<line class="ar-call" x1="245" y1="222" x2="842" y2="222" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="262" cy="206.5" r="11"/>
+<text class="sq-num" x="262" y="211" text-anchor="middle">3</text>
+<text class="sq-lbl" x="278" y="211">stat + stream the file → sha256 (publish folder only)</text>
+<line class="ar-call" x1="245" y1="261" x2="542" y2="261" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="262" cy="245.5" r="11"/>
+<text class="sq-num" x="262" y="250" text-anchor="middle">4</text>
+<text class="sq-lbl" x="278" y="250">job awaiting_confirmation (quota, caps, expectedSha256, confirm-token hash)</text>
+<line class="ar-reply" x1="245" y1="300" x2="98" y2="300" marker-end="url(#mk-open)"/>
+<circle class="sq-badge" cx="112" cy="284.5" r="11"/>
+<text class="sq-num" x="112" y="289" text-anchor="middle">5</text>
+<text class="sq-lbl" x="128" y="289">URL elicitation: confirm URL + jobId (audit: requested)</text>
+<line class="sq-div" x1="8" x2="1660" y1="326" y2="326"/>
+<rect class="sq-divpill" x="8" y="315" width="165" height="22" rx="11"/>
+<text class="sq-divtxt" x="18" y="330">2 · Human confirmation</text>
+<line class="ar-call" x1="395" y1="375" x2="248" y2="375" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="262" cy="359.5" r="11"/>
+<text class="sq-num" x="262" y="364" text-anchor="middle">6</text>
+<text class="sq-lbl" x="278" y="364">GET /confirm/&lt;jobId&gt;?t=… (Keycloak login, same sub)</text>
+<line class="ar-reply" x1="245" y1="414" x2="392" y2="414" marker-end="url(#mk-open)"/>
+<circle class="sq-badge" cx="262" cy="398.5" r="11"/>
+<text class="sq-num" x="262" y="403" text-anchor="middle">7</text>
+<text class="sq-lbl" x="278" y="403">summary: file, sha256, price, node, payer</text>
+<line class="ar-call" x1="395" y1="453" x2="248" y2="453" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="262" cy="437.5" r="11"/>
+<text class="sq-num" x="262" y="442" text-anchor="middle">8</text>
+<text class="sq-lbl" x="278" y="442">POST approve (CSRF)</text>
+<line class="ar-call" x1="245" y1="492" x2="542" y2="492" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="262" cy="476.5" r="11"/>
+<text class="sq-num" x="262" y="481" text-anchor="middle">9</text>
+<text class="sq-lbl" x="278" y="481">queued, deadline = now + JOB_DEADLINE_MINUTES; pg_notify</text>
+<line class="sq-div" x1="8" x2="1660" y1="518" y2="518"/>
+<rect class="sq-divpill" x="8" y="507" width="198" height="22" rx="11"/>
+<text class="sq-divtxt" x="18" y="522">3 · Worker: Nextcloud share</text>
+<line class="ar-call" x1="695" y1="584" x2="548" y2="584" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="562" cy="551.5" r="11"/>
+<text class="sq-num" x="562" y="556" text-anchor="middle">10</text>
+<text class="sq-lbl" x="578" y="556">claim oldest queued (FOR UPDATE SKIP LOCKED) while holding</text>
+<text class="sq-lbl" x="578" y="573">the per-wallet writer advisory lock → running</text>
+<line class="ar-call" x1="695" y1="623" x2="842" y2="623" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="712" cy="607.5" r="11"/>
+<text class="sq-num" x="712" y="612" text-anchor="middle">11</text>
+<text class="sq-lbl" x="728" y="612">re-hash; refuse if sha256 changed since confirmation</text>
+<line class="ar-secret" x1="695" y1="662" x2="992" y2="662" marker-end="url(#mk-secret)"/>
+<circle class="sq-badge-s" cx="712" cy="646.5" r="11"/>
+<text class="sq-num" x="712" y="651" text-anchor="middle">12</text>
+<text class="sq-lbl" x="728" y="651">KV put system/&lt;id&gt; = random share password</text>
+<line class="ar-secret" x1="695" y1="701" x2="842" y2="701" marker-end="url(#mk-secret)"/>
+<circle class="sq-badge-s" cx="712" cy="685.5" r="11"/>
+<text class="sq-num" x="712" y="690" text-anchor="middle">13</text>
+<text class="sq-lbl" x="728" y="690">OCS share: shareType=3, password, expireDate → WebDAV URL</text>
+<rect class="sq-note" x="635" y="717" width="458" height="44" rx="4"/>
+<text class="sq-notetxt" x="645" y="734">files object = URL /public.php/dav/files/&lt;token&gt;/</text>
+<text class="sq-notetxt" x="645" y="750">headers.Authorization = Basic … (registered with the output guard)</text>
+<line class="sq-div" x1="8" x2="1660" y1="785" y2="785"/>
+<rect class="sq-divpill" x="8" y="774" width="152" height="22" rx="11"/>
+<text class="sq-divtxt" x="18" y="789">4 · nautilus publish</text>
+<line class="ar-secret" x1="695" y1="834" x2="1142" y2="834" marker-end="url(#mk-secret)"/>
+<circle class="sq-badge-s" cx="712" cy="818.5" r="11"/>
+<text class="sq-num" x="712" y="823" text-anchor="middle">14</text>
+<text class="sq-lbl" x="728" y="823">nautilus.publish: encrypt files object</text>
+<line class="ar-reply" x1="1145" y1="873" x2="698" y2="873" marker-end="url(#mk-open)"/>
+<circle class="sq-badge" cx="712" cy="857.5" r="11"/>
+<text class="sq-num" x="712" y="862" text-anchor="middle">15</text>
+<text class="sq-lbl" x="728" y="862">ciphertext (only the node can decrypt)</text>
+<line class="sq-div" x1="8" x2="1660" y1="899" y2="899"/>
+<rect class="sq-divpill" x="8" y="888" width="330" height="22" rx="11"/>
+<text class="sq-divtxt" x="18" y="903">5 · Signing (NFT + datatoken, then setMetaData)</text>
+<line class="ar-call" x1="695" y1="948" x2="1292" y2="948" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="712" cy="932.5" r="11"/>
+<text class="sq-num" x="712" y="937" text-anchor="middle">16</text>
+<text class="sq-lbl" x="728" y="937">POST /api/v1/send-transaction (mTLS, Bearer azp, X-On-Behalf-Of)</text>
+<path class="ar-call" d="M1295 968 H1321 V995 H1299" fill="none" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="1339" cy="971.5" r="11"/>
+<text class="sq-num" x="1339" y="976" text-anchor="middle">17</text>
+<text class="sq-lbl" x="1355" y="976">policy: contract + selector allowlist,</text>
+<text class="sq-lbl" x="1355" y="993">value / gas / tx-count caps; assign nonce</text>
+<line class="ar-call" x1="1295" y1="1034" x2="998" y2="1034" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="1012" cy="1018.5" r="11"/>
+<text class="sq-num" x="1012" y="1023" text-anchor="middle">18</text>
+<text class="sq-lbl" x="1028" y="1023">POST keys/&lt;addr&gt;/sign {digest}</text>
+<line class="ar-reply" x1="995" y1="1073" x2="1292" y2="1073" marker-end="url(#mk-open)"/>
+<circle class="sq-badge" cx="1012" cy="1057.5" r="11"/>
+<text class="sq-num" x="1012" y="1062" text-anchor="middle">19</text>
+<text class="sq-lbl" x="1028" y="1062">r || s || v</text>
+<path class="ar-call" d="M1295 1093 H1321 V1109 H1299" fill="none" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="1339" cy="1096.5" r="11"/>
+<text class="sq-num" x="1339" y="1101" text-anchor="middle">20</text>
+<text class="sq-lbl" x="1355" y="1101">recovered address == wallet</text>
+<line class="ar-call" x1="1295" y1="1148" x2="1442" y2="1148" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="1312" cy="1132.5" r="11"/>
+<text class="sq-num" x="1312" y="1137" text-anchor="middle">21</text>
+<text class="sq-lbl" x="1328" y="1137">broadcast; wait for receipt ≤ 180 s</text>
+<line class="ar-reply" x1="1295" y1="1187" x2="698" y2="1187" marker-end="url(#mk-open)"/>
+<circle class="sq-badge" cx="712" cy="1171.5" r="11"/>
+<text class="sq-num" x="712" y="1176" text-anchor="middle">22</text>
+<text class="sq-lbl" x="728" y="1176">tx hash, receipt</text>
+<line class="sq-div" x1="8" x2="1660" y1="1213" y2="1213"/>
+<rect class="sq-divpill" x="8" y="1202" width="159" height="22" rx="11"/>
+<text class="sq-divtxt" x="18" y="1217">6 · Indexer and audit</text>
+<line class="ar-call" x1="695" y1="1262" x2="1142" y2="1262" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="712" cy="1246.5" r="11"/>
+<text class="sq-num" x="712" y="1251" text-anchor="middle">23</text>
+<text class="sq-lbl" x="728" y="1251">wait for the indexer (DDO with encrypted files)</text>
+<line class="ar-call" x1="695" y1="1301" x2="548" y2="1301" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="562" cy="1285.5" r="11"/>
+<text class="sq-num" x="562" y="1290" text-anchor="middle">24</text>
+<text class="sq-lbl" x="578" y="1290">succeeded {did, txHashes, sha256} + audit event (hash chain)</text>
+<line class="ar-call" x1="95" y1="1340" x2="242" y2="1340" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="112" cy="1324.5" r="11"/>
+<text class="sq-num" x="112" y="1329" text-anchor="middle">25</text>
+<text class="sq-lbl" x="128" y="1329">get_job(jobId) → did, txHashes (output guard)</text>
+</svg></div><figcaption>Orange arrows carry a secret value; none of them touches the agent host. The sha256 goes into the DDO as <code>nautilus-mcp:sha256</code>.</figcaption></figure>
+
+<h3 id="flow-consume">d. Consume (<code>access_asset</code>)</h3>
+<p>The human confirms a total cost (price + publish-market fee + provider fee). The worker refuses to pay more than that, and the download URL never leaves the worker.</p>
+<figure class="diagram"><div class="scroll"><svg class="dg" role="img" aria-label="Consume (access_asset) sequence" viewBox="0 0 1583 1208" width="1583" height="1208" xmlns="http://www.w3.org/2000/svg"><title>Consume (access_asset) sequence</title>
+<line class="sq-life" x1="95" y1="62" x2="95" y2="1202"/>
+<line class="sq-life" x1="245" y1="62" x2="245" y2="1202"/>
+<line class="sq-life" x1="395" y1="62" x2="395" y2="1202"/>
+<line class="sq-life" x1="545" y1="62" x2="545" y2="1202"/>
+<line class="sq-life" x1="695" y1="62" x2="695" y2="1202"/>
+<line class="sq-life" x1="845" y1="62" x2="845" y2="1202"/>
+<line class="sq-life" x1="995" y1="62" x2="995" y2="1202"/>
+<line class="sq-life" x1="1145" y1="62" x2="1145" y2="1202"/>
+<line class="sq-life" x1="1295" y1="62" x2="1295" y2="1202"/>
+<line class="sq-life" x1="1445" y1="62" x2="1445" y2="1202"/>
+<rect class="bx-agent" x="26" y="12" width="138" height="48" rx="6"/>
+<text class="sq-head" x="95" y="32" text-anchor="middle">Agent host</text>
+<text class="sq-sub" x="95" y="50" text-anchor="middle">MCP client</text>
+<rect class="bx-cust" x="176" y="12" width="138" height="48" rx="6"/>
+<text class="sq-head" x="245" y="32" text-anchor="middle">gateway</text>
+<text class="sq-sub" x="245" y="50" text-anchor="middle">tools + pages</text>
+<rect class="bx-agent" x="326" y="12" width="138" height="48" rx="6"/>
+<text class="sq-head" x="395" y="32" text-anchor="middle">Browser</text>
+<text class="sq-sub" x="395" y="50" text-anchor="middle">requester</text>
+<rect class="bx-cust" x="476" y="12" width="138" height="48" rx="6"/>
+<text class="sq-head" x="545" y="32" text-anchor="middle">Postgres</text>
+<text class="sq-sub" x="545" y="50" text-anchor="middle">jobs · audit</text>
+<rect class="bx-cust" x="626" y="12" width="138" height="48" rx="6"/>
+<text class="sq-head" x="695" y="32" text-anchor="middle">queue worker</text>
+<text class="sq-sub" x="695" y="50" text-anchor="middle">in the gateway</text>
+<rect class="bx-ext" x="776" y="12" width="138" height="48" rx="6"/>
+<text class="sq-head" x="845" y="32" text-anchor="middle">ocean-node</text>
+<text class="sq-sub" x="845" y="50" text-anchor="middle">policy-server</text>
+<rect class="bx-vend" x="926" y="12" width="138" height="48" rx="6"/>
+<text class="sq-head" x="995" y="32" text-anchor="middle">walt.id</text>
+<text class="sq-sub" x="995" y="50" text-anchor="middle">vendor, via proxy</text>
+<rect class="bx-cust" x="1076" y="12" width="138" height="48" rx="6"/>
+<text class="sq-head" x="1145" y="32" text-anchor="middle">signer</text>
+<text class="sq-sub" x="1145" y="50" text-anchor="middle">tx policy</text>
+<rect class="bx-ext" x="1226" y="12" width="138" height="48" rx="6"/>
+<text class="sq-head" x="1295" y="32" text-anchor="middle">Chain RPC</text>
+<text class="sq-sub" x="1295" y="50" text-anchor="middle"></text>
+<rect class="bx-cust" x="1376" y="12" width="138" height="48" rx="6"/>
+<text class="sq-head" x="1445" y="32" text-anchor="middle">Nextcloud</text>
+<text class="sq-sub" x="1445" y="50" text-anchor="middle">user inbox</text>
+<line class="sq-div" x1="8" x2="1575" y1="98" y2="98"/>
+<rect class="sq-divpill" x="8" y="87" width="211" height="22" rx="11"/>
+<text class="sq-divtxt" x="18" y="102">1 · Estimate and confirmation</text>
+<line class="ar-call" x1="95" y1="147" x2="242" y2="147" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="112" cy="131.5" r="11"/>
+<text class="sq-num" x="112" y="136" text-anchor="middle">1</text>
+<text class="sq-lbl" x="128" y="136">access_asset {did, serviceId?}</text>
+<line class="ar-call" x1="245" y1="186" x2="842" y2="186" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="262" cy="170.5" r="11"/>
+<text class="sq-num" x="262" y="175" text-anchor="middle">2</text>
+<text class="sq-lbl" x="278" y="175">price (price + publish-market fee); endpoint in TRUSTED_NODES</text>
+<line class="ar-call" x1="245" y1="225" x2="842" y2="225" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="262" cy="209.5" r="11"/>
+<text class="sq-num" x="262" y="214" text-anchor="middle">3</text>
+<text class="sq-lbl" x="278" y="214">quote provider fee</text>
+<line class="ar-call" x1="245" y1="264" x2="542" y2="264" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="262" cy="248.5" r="11"/>
+<text class="sq-num" x="262" y="253" text-anchor="middle">4</text>
+<text class="sq-lbl" x="278" y="253">job: spendEstimate = total; caps; idempotency key did:service:sub</text>
+<line class="ar-reply" x1="245" y1="303" x2="98" y2="303" marker-end="url(#mk-open)"/>
+<circle class="sq-badge" cx="112" cy="287.5" r="11"/>
+<text class="sq-num" x="112" y="292" text-anchor="middle">5</text>
+<text class="sq-lbl" x="128" y="292">confirm URL + jobId</text>
+<line class="ar-call" x1="395" y1="342" x2="248" y2="342" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="262" cy="326.5" r="11"/>
+<text class="sq-num" x="262" y="331" text-anchor="middle">6</text>
+<text class="sq-lbl" x="278" y="331">approve on /confirm (same sub) → queued</text>
+<line class="sq-div" x1="8" x2="1575" y1="368" y2="368"/>
+<rect class="sq-divpill" x="8" y="357" width="192" height="22" rx="11"/>
+<text class="sq-divtxt" x="18" y="372">2 · Worker re-checks spend</text>
+<line class="ar-call" x1="695" y1="417" x2="842" y2="417" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="712" cy="401.5" r="11"/>
+<text class="sq-num" x="712" y="406" text-anchor="middle">7</text>
+<text class="sq-lbl" x="728" y="406">price + provider fee again</text>
+<line class="ar-call" x1="695" y1="473" x2="548" y2="473" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="562" cy="440.5" r="11"/>
+<text class="sq-num" x="562" y="445" text-anchor="middle">8</text>
+<text class="sq-lbl" x="578" y="445">checkSpend(total): ≤ confirmed estimate, ≤ MAX_PER_ORDER,</text>
+<text class="sq-lbl" x="578" y="462">per-user and per-wallet day (spend advisory lock); record spent</text>
+<line class="sq-div" x1="8" x2="1575" y1="499" y2="499"/>
+<rect class="sq-divpill" x="8" y="488" width="304" height="22" rx="11"/>
+<text class="sq-divtxt" x="18" y="503">3 · nautilus.access and Gaia-X presentation</text>
+<line class="ar-call" x1="695" y1="548" x2="842" y2="548" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="712" cy="532.5" r="11"/>
+<text class="sq-num" x="712" y="537" text-anchor="middle">9</text>
+<text class="sq-lbl" x="728" y="537">nautilus.access(did, serviceId)</text>
+<line class="ar-reply" x1="845" y1="587" x2="698" y2="587" marker-end="url(#mk-open)"/>
+<circle class="sq-badge" cx="712" cy="571.5" r="11"/>
+<text class="sq-num" x="712" y="576" text-anchor="middle">10</text>
+<text class="sq-lbl" x="728" y="576">policy-server asks for a presentation (openid4vp request)</text>
+<path class="ar-call" d="M695 607 H721 V634 H699" fill="none" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="739" cy="610.5" r="11"/>
+<text class="sq-num" x="739" y="615" text-anchor="middle">11</text>
+<text class="sq-lbl" x="755" y="615">node in TRUSTED_NODES; request_uri / response_uri</text>
+<text class="sq-lbl" x="755" y="632">hosts in TRUSTED_VERIFIERS</text>
+<line class="ar-call" x1="695" y1="673" x2="992" y2="673" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="712" cy="657.5" r="11"/>
+<text class="sq-num" x="712" y="662" text-anchor="middle">12</text>
+<text class="sq-lbl" x="728" y="662">match: Gaia-X types, trusted issuers, not expired (flow e)</text>
+<line class="ar-call" x1="995" y1="712" x2="848" y2="712" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="862" cy="696.5" r="11"/>
+<text class="sq-num" x="862" y="701" text-anchor="middle">13</text>
+<text class="sq-lbl" x="878" y="701">VP to the allowlisted verifier (response_uri)</text>
+<line class="ar-call" x1="695" y1="751" x2="548" y2="751" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="562" cy="735.5" r="11"/>
+<text class="sq-num" x="562" y="740" text-anchor="middle">14</text>
+<text class="sq-lbl" x="578" y="740">audit credential.presented {credentialIds, verifier}</text>
+<line class="sq-div" x1="8" x2="1575" y1="777" y2="777"/>
+<rect class="sq-divpill" x="8" y="766" width="79" height="22" rx="11"/>
+<text class="sq-divtxt" x="18" y="781">4 · Order</text>
+<path class="ar-call" d="M695 807 H721 V834 H699" fill="none" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="739" cy="810.5" r="11"/>
+<text class="sq-num" x="739" y="815" text-anchor="middle">15</text>
+<text class="sq-lbl" x="755" y="815">confirmProviderFees: fees in PAYMENT_TOKEN,</text>
+<text class="sq-lbl" x="755" y="832">price read again, checkSpend</text>
+<line class="ar-call" x1="695" y1="873" x2="1142" y2="873" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="712" cy="857.5" r="11"/>
+<text class="sq-num" x="712" y="862" text-anchor="middle">16</text>
+<text class="sq-lbl" x="728" y="862">approve + order tx (startOrder / buyFromFreAndOrder …)</text>
+<line class="ar-call" x1="1145" y1="912" x2="1292" y2="912" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="1162" cy="896.5" r="11"/>
+<text class="sq-num" x="1162" y="901" text-anchor="middle">17</text>
+<text class="sq-lbl" x="1178" y="901">policy check → OpenBao sign → broadcast (as in flow c)</text>
+<line class="ar-reply" x1="1145" y1="951" x2="698" y2="951" marker-end="url(#mk-open)"/>
+<circle class="sq-badge" cx="712" cy="935.5" r="11"/>
+<text class="sq-num" x="712" y="940" text-anchor="middle">18</text>
+<text class="sq-lbl" x="728" y="940">transferTxId</text>
+<line class="ar-secret ar-dash" x1="845" y1="990" x2="698" y2="990" marker-end="url(#mk-secret)"/>
+<circle class="sq-badge-s" cx="712" cy="974.5" r="11"/>
+<text class="sq-num" x="712" y="979" text-anchor="middle">19</text>
+<text class="sq-lbl" x="728" y="979">signed download URL (a bearer link)</text>
+<line class="sq-div" x1="8" x2="1575" y1="1016" y2="1016"/>
+<rect class="sq-divpill" x="8" y="1005" width="99" height="22" rx="11"/>
+<text class="sq-divtxt" x="18" y="1020">5 · Delivery</text>
+<line class="ar-secret" x1="695" y1="1065" x2="842" y2="1065" marker-end="url(#mk-secret)"/>
+<circle class="sq-badge-s" cx="712" cy="1049.5" r="11"/>
+<text class="sq-num" x="712" y="1054" text-anchor="middle">20</text>
+<text class="sq-lbl" x="728" y="1054">GET download: same-origin redirects, byte cap, timeout</text>
+<line class="ar-call" x1="695" y1="1104" x2="1442" y2="1104" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="712" cy="1088.5" r="11"/>
+<text class="sq-num" x="712" y="1093" text-anchor="middle">21</text>
+<text class="sq-lbl" x="728" y="1093">stream into Data Space - Inbox/&lt;username&gt;/ (no overwrite)</text>
+<line class="ar-call" x1="695" y1="1143" x2="548" y2="1143" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="562" cy="1127.5" r="11"/>
+<text class="sq-num" x="562" y="1132" text-anchor="middle">22</text>
+<text class="sq-lbl" x="578" y="1132">succeeded {deliveredTo, transferTxId} + audit event</text>
+<line class="ar-call" x1="95" y1="1182" x2="242" y2="1182" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="112" cy="1166.5" r="11"/>
+<text class="sq-num" x="112" y="1171" text-anchor="middle">23</text>
+<text class="sq-lbl" x="128" y="1171">get_job → inbox path, never the URL</text>
+</svg></div><figcaption>nautilus drives the node: the exact point at which the policy-server asks for a presentation depends on the node configuration. A repeated call with the same idempotency key joins the active job instead of paying twice.</figcaption></figure>
+
+<h3 id="flow-waltid">e. walt.id signer login and Gaia-X presentation</h3>
+<p>The hosted wallet is reached only through the vendor's route-allowlist proxy. The gateway authenticates with the org wallet's signature over the walt.id challenge; the signer accepts that message only in the exact template shape.</p>
+<figure class="diagram"><div class="scroll"><svg class="dg" role="img" aria-label="walt.id signer login and Gaia-X presentation sequence" viewBox="0 0 1358 932" width="1358" height="932" xmlns="http://www.w3.org/2000/svg"><title>walt.id signer login and Gaia-X presentation sequence</title>
+<line class="sq-life" x1="95" y1="62" x2="95" y2="926"/>
+<line class="sq-life" x1="295" y1="62" x2="295" y2="926"/>
+<line class="sq-life" x1="485" y1="62" x2="485" y2="926"/>
+<line class="sq-life" x1="675" y1="62" x2="675" y2="926"/>
+<line class="sq-life" x1="865" y1="62" x2="865" y2="926"/>
+<line class="sq-life" x1="1055" y1="62" x2="1055" y2="926"/>
+<rect class="bx-cust" x="16" y="12" width="158" height="48" rx="6"/>
+<text class="sq-head" x="95" y="32" text-anchor="middle">gateway worker</text>
+<text class="sq-sub" x="95" y="50" text-anchor="middle">GuardedWaltIdWallet</text>
+<rect class="bx-cust" x="216" y="12" width="158" height="48" rx="6"/>
+<text class="sq-head" x="295" y="32" text-anchor="middle">signer</text>
+<text class="sq-sub" x="295" y="50" text-anchor="middle">message policy</text>
+<rect class="bx-cust" x="406" y="12" width="158" height="48" rx="6"/>
+<text class="sq-head" x="485" y="32" text-anchor="middle">OpenBao</text>
+<text class="sq-sub" x="485" y="50" text-anchor="middle">secp256k1 plugin</text>
+<rect class="bx-vend" x="596" y="12" width="158" height="48" rx="6"/>
+<text class="sq-head" x="675" y="32" text-anchor="middle">Vendor proxy</text>
+<text class="sq-sub" x="675" y="50" text-anchor="middle">route allowlist</text>
+<rect class="bx-vend" x="786" y="12" width="158" height="48" rx="6"/>
+<text class="sq-head" x="865" y="32" text-anchor="middle">walt.id</text>
+<text class="sq-sub" x="865" y="50" text-anchor="middle">wallet-api (hosted)</text>
+<rect class="bx-ext" x="976" y="12" width="158" height="48" rx="6"/>
+<text class="sq-head" x="1055" y="32" text-anchor="middle">Verifier</text>
+<text class="sq-sub" x="1055" y="50" text-anchor="middle">policy-server side</text>
+<line class="sq-div" x1="8" x2="1350" y1="98" y2="98"/>
+<rect class="sq-divpill" x="8" y="87" width="145" height="22" rx="11"/>
+<text class="sq-divtxt" x="18" y="102">Signer login (web3)</text>
+<line class="ar-call" x1="95" y1="147" x2="672" y2="147" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="112" cy="131.5" r="11"/>
+<text class="sq-num" x="112" y="136" text-anchor="middle">1</text>
+<text class="sq-lbl" x="128" y="136">GET auth/account/web3/nonce</text>
+<line class="ar-call" x1="675" y1="186" x2="862" y2="186" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="692" cy="170.5" r="11"/>
+<text class="sq-num" x="692" y="175" text-anchor="middle">2</text>
+<text class="sq-lbl" x="708" y="175">allowlisted route → forward</text>
+<line class="ar-reply" x1="865" y1="225" x2="98" y2="225" marker-end="url(#mk-open)"/>
+<circle class="sq-badge" cx="112" cy="209.5" r="11"/>
+<text class="sq-num" x="112" y="214" text-anchor="middle">3</text>
+<text class="sq-lbl" x="128" y="214">challenge (JWS: nonce 32 bytes, exp)</text>
+<line class="ar-call" x1="95" y1="264" x2="292" y2="264" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="112" cy="248.5" r="11"/>
+<text class="sq-num" x="112" y="253" text-anchor="middle">4</text>
+<text class="sq-lbl" x="128" y="253">POST /api/v1/sign-message {message: challenge}</text>
+<path class="ar-call" d="M295 284 H321 V311 H299" fill="none" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="339" cy="287.5" r="11"/>
+<text class="sq-num" x="339" y="292" text-anchor="middle">5</text>
+<text class="sq-lbl" x="355" y="292">template waltid-login: exactly {nonce: 32 bytes, exp ≤ 10 min};</text>
+<text class="sq-lbl" x="355" y="309">rate limit; log with X-Request-Id</text>
+<line class="ar-call" x1="295" y1="350" x2="482" y2="350" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="312" cy="334.5" r="11"/>
+<text class="sq-num" x="312" y="339" text-anchor="middle">6</text>
+<text class="sq-lbl" x="328" y="339">POST keys/&lt;addr&gt;/sign {digest = EIP-191 hash}</text>
+<line class="ar-reply" x1="485" y1="389" x2="298" y2="389" marker-end="url(#mk-open)"/>
+<circle class="sq-badge" cx="312" cy="373.5" r="11"/>
+<text class="sq-num" x="312" y="378" text-anchor="middle">7</text>
+<text class="sq-lbl" x="328" y="378">r || s || v</text>
+<line class="ar-reply" x1="295" y1="428" x2="98" y2="428" marker-end="url(#mk-open)"/>
+<circle class="sq-badge" cx="112" cy="412.5" r="11"/>
+<text class="sq-num" x="112" y="417" text-anchor="middle">8</text>
+<text class="sq-lbl" x="128" y="417">signature</text>
+<line class="ar-call" x1="95" y1="467" x2="672" y2="467" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="112" cy="451.5" r="11"/>
+<text class="sq-num" x="112" y="456" text-anchor="middle">9</text>
+<text class="sq-lbl" x="128" y="456">POST auth/account/web3/signed {challenge, signature}</text>
+<line class="ar-call" x1="675" y1="506" x2="862" y2="506" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="692" cy="490.5" r="11"/>
+<text class="sq-num" x="692" y="495" text-anchor="middle">10</text>
+<text class="sq-lbl" x="708" y="495">forward</text>
+<path class="ar-call" d="M865 526 H891 V542 H869" fill="none" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="909" cy="529.5" r="11"/>
+<text class="sq-num" x="909" y="534" text-anchor="middle">11</text>
+<text class="sq-lbl" x="925" y="534">signature recovers the org address → that tenant&#x27;s account</text>
+<line class="ar-secret ar-dash" x1="865" y1="581" x2="98" y2="581" marker-end="url(#mk-secret)"/>
+<circle class="sq-badge-s" cx="112" cy="565.5" r="11"/>
+<text class="sq-num" x="112" y="570" text-anchor="middle">12</text>
+<text class="sq-lbl" x="128" y="570">session token (worker memory only, never Postgres)</text>
+<rect class="sq-note" x="35" y="597" width="890" height="44" rx="4"/>
+<text class="sq-notetxt" x="45" y="614">No shared secret between customer and vendor: control of the org key is the credential.</text>
+<text class="sq-notetxt" x="45" y="630">Residual: walt.id does not consume the nonce (Web3.kt), so a captured signed challenge works ≤ 5 min.</text>
+<line class="sq-div" x1="8" x2="1350" y1="665" y2="665"/>
+<rect class="sq-divpill" x="8" y="654" width="99" height="22" rx="11"/>
+<text class="sq-divtxt" x="18" y="669">Presentation</text>
+<path class="ar-call" d="M95 695 H121 V711 H99" fill="none" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="139" cy="698.5" r="11"/>
+<text class="sq-num" x="139" y="703" text-anchor="middle">13</text>
+<text class="sq-lbl" x="155" y="703">request_uri / response_uri / client_id hosts in TRUSTED_VERIFIERS</text>
+<line class="ar-call" x1="95" y1="750" x2="672" y2="750" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="112" cy="734.5" r="11"/>
+<text class="sq-num" x="112" y="739" text-anchor="middle">14</text>
+<text class="sq-lbl" x="128" y="739">resolve request; list credential metadata; match credentials</text>
+<line class="ar-call" x1="95" y1="789" x2="672" y2="789" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="112" cy="773.5" r="11"/>
+<text class="sq-num" x="112" y="778" text-anchor="middle">15</text>
+<text class="sq-lbl" x="128" y="778">usePresentationRequest(selected credential ids)</text>
+<line class="ar-call" x1="675" y1="828" x2="862" y2="828" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="692" cy="812.5" r="11"/>
+<text class="sq-num" x="692" y="817" text-anchor="middle">16</text>
+<text class="sq-lbl" x="708" y="817">forward (key export / sign, delete and other routes denied)</text>
+<line class="ar-call" x1="865" y1="867" x2="1052" y2="867" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="882" cy="851.5" r="11"/>
+<text class="sq-num" x="882" y="856" text-anchor="middle">17</text>
+<text class="sq-lbl" x="898" y="856">VP: Gaia-X vc+jwt (no holder binding) to response_uri</text>
+<line class="ar-reply" x1="1055" y1="906" x2="98" y2="906" marker-end="url(#mk-open)"/>
+<circle class="sq-badge" cx="112" cy="890.5" r="11"/>
+<text class="sq-num" x="112" y="895" text-anchor="middle">18</text>
+<text class="sq-lbl" x="128" y="895">decision reaches nautilus through the node</text>
+</svg></div><figcaption>The proxy runs on the vendor side: a proxy in the customer cluster could not stop a compromised gateway from calling the hosted wallet directly.</figcaption></figure>
+
+<h3 id="flow-compute">f. Compute (short)</h3>
+<p>Same job pattern. Provider fees and the escrow payment are only known once the node quotes them, so each goes through the cumulative spend check inside nautilus's callbacks.</p>
+<figure class="diagram"><div class="scroll"><svg class="dg" role="img" aria-label="Compute sequence" viewBox="0 0 1110 532" width="1110" height="532" xmlns="http://www.w3.org/2000/svg"><title>Compute sequence</title>
+<line class="sq-life" x1="95" y1="62" x2="95" y2="526"/>
+<line class="sq-life" x1="285" y1="62" x2="285" y2="526"/>
+<line class="sq-life" x1="475" y1="62" x2="475" y2="526"/>
+<line class="sq-life" x1="665" y1="62" x2="665" y2="526"/>
+<line class="sq-life" x1="835" y1="62" x2="835" y2="526"/>
+<line class="sq-life" x1="1005" y1="62" x2="1005" y2="526"/>
+<rect class="bx-agent" x="16" y="12" width="158" height="48" rx="6"/>
+<text class="sq-head" x="95" y="32" text-anchor="middle">Agent host</text>
+<text class="sq-sub" x="95" y="50" text-anchor="middle">MCP client</text>
+<rect class="bx-cust" x="206" y="12" width="158" height="48" rx="6"/>
+<text class="sq-head" x="285" y="32" text-anchor="middle">gateway</text>
+<text class="sq-sub" x="285" y="50" text-anchor="middle">tools + pages</text>
+<rect class="bx-cust" x="396" y="12" width="158" height="48" rx="6"/>
+<text class="sq-head" x="475" y="32" text-anchor="middle">queue worker</text>
+<text class="sq-sub" x="475" y="50" text-anchor="middle">in the gateway</text>
+<rect class="bx-ext" x="586" y="12" width="158" height="48" rx="6"/>
+<text class="sq-head" x="665" y="32" text-anchor="middle">ocean-node</text>
+<text class="sq-sub" x="665" y="50" text-anchor="middle">compute env</text>
+<rect class="bx-cust" x="756" y="12" width="158" height="48" rx="6"/>
+<text class="sq-head" x="835" y="32" text-anchor="middle">signer</text>
+<text class="sq-sub" x="835" y="50" text-anchor="middle">tx policy</text>
+<rect class="bx-cust" x="926" y="12" width="158" height="48" rx="6"/>
+<text class="sq-head" x="1005" y="32" text-anchor="middle">Nextcloud</text>
+<text class="sq-sub" x="1005" y="50" text-anchor="middle">user inbox</text>
+<line class="ar-call" x1="95" y1="111" x2="282" y2="111" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="112" cy="95.5" r="11"/>
+<text class="sq-num" x="112" y="100" text-anchor="middle">1</text>
+<text class="sq-lbl" x="128" y="100">start_compute {datasetDid, algorithmDid, computeEnv}</text>
+<line class="ar-reply" x1="285" y1="150" x2="98" y2="150" marker-end="url(#mk-open)"/>
+<circle class="sq-badge" cx="112" cy="134.5" r="11"/>
+<text class="sq-num" x="112" y="139" text-anchor="middle">2</text>
+<text class="sq-lbl" x="128" y="139">estimate (both orders) → confirm URL; human approves</text>
+<path class="ar-call" d="M475 170 H501 V186 H479" fill="none" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="519" cy="173.5" r="11"/>
+<text class="sq-num" x="519" y="178" text-anchor="middle">3</text>
+<text class="sq-lbl" x="535" y="178">price both orders again; checkSpend(orders)</text>
+<line class="ar-call" x1="475" y1="225" x2="662" y2="225" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="492" cy="209.5" r="11"/>
+<text class="sq-num" x="492" y="214" text-anchor="middle">4</text>
+<text class="sq-lbl" x="508" y="214">nautilus.compute: confirmProviderFees → checkSpend(+fees)</text>
+<path class="ar-call" d="M475 245 H501 V272 H479" fill="none" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="519" cy="248.5" r="11"/>
+<text class="sq-num" x="519" y="253" text-anchor="middle">5</text>
+<text class="sq-lbl" x="535" y="253">confirmEscrowPayment: PAYMENT_TOKEN, ≤ MAX_PER_ORDER,</text>
+<text class="sq-lbl" x="535" y="270">checkSpend(+escrow); signer allows authorize only to escrowPayees</text>
+<line class="ar-call" x1="475" y1="311" x2="832" y2="311" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="492" cy="295.5" r="11"/>
+<text class="sq-num" x="492" y="300" text-anchor="middle">6</text>
+<text class="sq-lbl" x="508" y="300">order + escrow transactions</text>
+<line class="ar-reply" x1="665" y1="350" x2="478" y2="350" marker-end="url(#mk-open)"/>
+<circle class="sq-badge" cx="492" cy="334.5" r="11"/>
+<text class="sq-num" x="492" y="339" text-anchor="middle">7</text>
+<text class="sq-lbl" x="508" y="339">compute jobId</text>
+<line class="ar-call" x1="95" y1="389" x2="282" y2="389" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="112" cy="373.5" r="11"/>
+<text class="sq-num" x="112" y="378" text-anchor="middle">8</text>
+<text class="sq-lbl" x="128" y="378">get_compute_status (read, parallel)</text>
+<line class="ar-call" x1="95" y1="428" x2="282" y2="428" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="112" cy="412.5" r="11"/>
+<text class="sq-num" x="112" y="417" text-anchor="middle">9</text>
+<text class="sq-lbl" x="128" y="417">get_compute_result → job (requester only) → confirm</text>
+<line class="ar-call" x1="475" y1="467" x2="662" y2="467" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="492" cy="451.5" r="11"/>
+<text class="sq-num" x="492" y="456" text-anchor="middle">10</text>
+<text class="sq-lbl" x="508" y="456">streamComputeResult (byte cap, timeout)</text>
+<line class="ar-call" x1="475" y1="506" x2="1002" y2="506" marker-end="url(#mk-call)"/>
+<circle class="sq-badge" cx="492" cy="490.5" r="11"/>
+<text class="sq-num" x="492" y="495" text-anchor="middle">11</text>
+<text class="sq-lbl" x="508" y="495">Inbox/&lt;username&gt;/compute-…-outputs.tar</text>
+</svg></div></figure>
+</section>
+
+<section id="concurrency">
+<h2>5. Concurrency and the job queue</h2>
+<p>One wallet, many agents and gateway replicas. Without central ordering, parallel writes break in several layers:</p>
+<div class="tw"><table><thead><tr><th>Layer</th><th>Behaviour</th><th>Consequence</th></tr></thead><tbody><tr><td>ocean-node</td><td>One strictly increasing nonce per address, read-then-write without a lock; rate limits per IP/peer</td><td>Parallel signed node requests from one address can fail</td></tr><tr><td>nautilus beta.3</td><td>Nonce guard per process only; remote signers are “wallet-managed”; parallel buys of the same service from one key revert; one download URL at a time per consumer and node; a second <code>access()</code> within 2 blocks pays again</td><td>Writes must be serial per wallet; purchases need idempotency</td></tr><tr><td>signer</td><td>In-memory queue and nonce per wallet; waits up to 180 s for the receipt</td><td>Exactly one signer (Recreate); one transaction in flight at a time</td></tr><tr><td>walt.id web3 login</td><td>Stateless 7-day JWT; challenge key per process</td><td>One cached session per worker, concurrent logins serialised into one</td></tr></tbody></table></div>
+<p><b>Design:</b> a durable queue in Postgres. Every gateway replica runs a worker loop, but only the replica holding <code>pg_try_advisory_lock('writer', wallet)</code> on a dedicated connection processes jobs (others retry every 10 s). It claims the oldest queued job with <code>FOR UPDATE SKIP LOCKED</code>, wakes on <code>NOTIFY jobs</code> and polls every 5 s. Spend checks take a second, transaction-scoped advisory lock per wallet. Reads (search, get_asset, status) run in parallel and never queue. A job that may have paid is never retried automatically: a <code>running</code> job found by a new writer becomes <code>failed</code> (“interrupted”).</p>
+<figure class="diagram"><div class="scroll"><svg class="dg" role="img" aria-label="Job state machine" viewBox="0 0 960 312" width="960" height="312" xmlns="http://www.w3.org/2000/svg"><title>Job state machine</title>
+<rect class="st" x="20" y="110" width="190" height="40" rx="20"/><text class="st-t" x="115.0" y="135" text-anchor="middle">awaiting_confirmation</text>
+<rect class="st" x="330" y="110" width="110" height="40" rx="20"/><text class="st-t" x="385.0" y="135" text-anchor="middle">queued</text>
+<rect class="st" x="570" y="110" width="110" height="40" rx="20"/><text class="st-t" x="625.0" y="135" text-anchor="middle">running</text>
+<rect class="st-ok" x="800" y="50" width="130" height="40" rx="20"/><text class="st-t" x="865.0" y="75" text-anchor="middle">succeeded</text>
+<rect class="st-bad" x="800" y="170" width="130" height="40" rx="20"/><text class="st-t" x="865.0" y="195" text-anchor="middle">failed</text>
+<rect class="st-bad" x="56" y="230" width="120" height="40" rx="20"/><text class="st-t" x="116.0" y="255" text-anchor="middle">rejected</text>
+<rect class="st-bad" x="56" y="20" width="120" height="40" rx="20"/><text class="st-t" x="116.0" y="45" text-anchor="middle">expired</text>
+<path class="ln" d="M210 130 H327" fill="none" marker-end="url(#mk-call)"/>
+<text class="a-lbl" x="270" y="121" text-anchor="middle">human approves</text>
+<path class="ln" d="M440 130 H567" fill="none" marker-end="url(#mk-call)"/>
+<text class="a-lbl" x="505" y="121" text-anchor="middle">worker claims</text>
+<path class="ln" d="M680 122 H740 V70 H797" fill="none" marker-end="url(#mk-call)"/>
+<text class="a-lbl" x="746" y="106" text-anchor="start">result stored</text>
+<path class="ln" d="M680 138 H740 V190 H797" fill="none" marker-end="url(#mk-call)"/>
+<text class="a-lbl" x="746" y="160" text-anchor="start">error / deadline / interrupted</text>
+<path class="ln-dash" d="M385 150 V250 H865 V213" fill="none" marker-end="url(#mk-call)"/>
+<text class="a-lbl" x="620" y="268" text-anchor="middle">deadline passed before start</text>
+<path class="ln" d="M116 150 V227" fill="none" marker-end="url(#mk-call)"/>
+<text class="a-lbl" x="124" y="196" text-anchor="start">human rejects</text>
+<path class="ln" d="M116 110 V63" fill="none" marker-end="url(#mk-call)"/>
+<text class="a-lbl" x="124" y="92" text-anchor="start">15 min without decision</text>
+<text class="a-lbl" x="20" y="300">active (count toward MAX_PENDING_JOBS_PER_USER and the idempotency key): awaiting_confirmation, queued, running</text>
+</svg></div>
+<figcaption>Job states. Confirmation window 15 min; once approved the job gets <code>JOB_DEADLINE_MINUTES</code> (default 30). After a deadline the queue waits <code>DEADLINE_GRACE_SECONDS</code> for an in-flight write before continuing.</figcaption></figure>
+</section>
+
+<section id="security">
+<h2>6. Security model</h2>
+<h3 id="never">The agent never reads a secret</h3>
+<p>Secrets are passwords, API keys and tokens, Nextcloud share passwords, the node JWT and walt.id session token, signed download URLs, raw credential JWTs and private keys. The agent handles only opaque references.</p>
+<div class="tw"><table><thead><tr><th>Rule</th><th>Enforcement</th></tr></thead><tbody><tr><td>Secrets are entered by a human, outside the agent</td><td>URL-mode elicitation to the gateway's secret page. No tool takes a secret as an argument: the registry rejects inputs that look like secrets or contain a known secret value; <code>headers</code> values must be <code>{ secretRef }</code>.</td></tr><tr><td>Secrets are resolved only where they are used</td><td><code>SecretStore.resolve</code> runs only in the queue worker, checks owner <code>sub</code> and destination origin, right before nautilus encrypts the files object through the node.</td></tr><tr><td>Nothing secret is returned</td><td><code>list_secrets</code> returns metadata; <code>access_asset</code> returns an inbox path, never the signed URL; <code>list_credentials</code> returns type, issuer, validity, never the JWT.</td></tr><tr><td>Safety net</td><td>Output guard on every tool result, error and job result: known secret values (process memory, 24 h), JWT/JWS patterns, <code>Authorization</code>/<code>Bearer</code>/<code>Basic</code> values, credentials in URLs. Each redaction is an audit event.</td></tr><tr><td>Logs and audit hold no secrets</td><td>pino redaction paths, the same guard on audit args, nautilus redacting logger, <code>NAUTILUS_DEBUG</code> off.</td></tr><tr><td>Tested</td><td>G2 suite plants canary secrets and fails if any tool result, error, job result, audit query or log line contains one.</td></tr></tbody></table></div>
+
+<h3 id="signer-policy">Signer policy</h3>
+<div class="tw"><table><thead><tr><th>Area</th><th>What the signer allows</th></tr></thead><tbody><tr><td>Contracts</td><td>Fixed addresses from config (factory, fixed-rate exchanges, dispensers, escrows, payment tokens) plus NFTs and datatokens created by the configured ERC721Factory (checked on chain)</td></tr><tr><td>Functions</td><td>Selectors from the official Ocean ABIs: e.g. factory <code>createNftWithErc20*</code>, <code>startMultipleTokenOrder</code>; NFT <code>setMetaData*</code>, <code>createERC20</code> (no transfers or role changes); datatoken orders and <code>approve</code>; escrow <code>authorize</code> only to <code>escrowPayees</code></td></tr><tr><td>Payment tokens</td><td><code>approve</code> only to a recognised spender, capped per token per UTC day</td></tr><tr><td>Caps</td><td>Native value per tx and per day, gas cost per day, transactions per day</td></tr><tr><td>Messages (EIP-191)</td><td>Templates only: <code>waltid-login</code>, <code>ddo-credential</code> (exact nautilus claim shape), <code>ocean-node-auth</code> (32 bytes, 120/min). No typed data</td></tr><tr><td>Callers</td><td>mTLS client cert + Keycloak token with <code>aud=nautilus-signer</code>, <code>azp</code> in <code>SIGNER_ALLOWED_CLIENTS</code>; any <code>walletId</code> claim ignored</td></tr><tr><td>Keys</td><td>Digest computed in the signer after the policy check; OpenBao signs; signature must recover to the wallet address</td></tr></tbody></table></div>
+
+<h3 id="spend">Spend caps</h3>
+<p><code>MAX_PER_ORDER</code>, <code>MAX_PER_USER_DAY</code> and <code>MAX_PER_WALLET_DAY</code> (payment-token units, rolling 24 h; 0 allows no spending) are checked when the job is created and again by the worker right before each payment, with the job's cumulative total. The worker also refuses any total above the estimate the human confirmed. <code>MAX_PENDING_JOBS_PER_USER</code> (default 5) bounds the queue per user. The signer's own caps sit underneath as a second, independent layer.</p>
+
+<h3 id="audit">Audit hash chain and anchors</h3>
+<p><code>audit_events</code> records <code>seq</code>, <code>ts</code>, <code>kc_sub</code>, <code>username</code>, <code>azp</code>, tool, redacted args, <code>job_id</code>, nautilus <code>opId</code>, DID, tx hashes, credential ids, verifier, outcome, <code>prev_hash</code> and <code>hash = sha256(prev_hash || canonical_json(row))</code>. The gateway writes as <code>audit_writer</code> (INSERT only, append-only trigger). <code>cli.js audit anchor</code> writes the chain head write-once to OpenBao KV <code>audit-anchors/&lt;seq&gt;</code> (the gateway policy allows create, not update), and <code>audit verify</code> re-walks the chain and compares it with the anchor. The signer logs the same <code>X-Request-Id</code>.</p>
+
+<h3 id="threats">Main threat-model rows</h3>
+<p>Assets: A1 org key, A2 Gaia-X credentials, A3 did:web key, A4 data secrets and share passwords, A5 customer data, A6 audit log. Actors: T1 prompt-injected agent, T2 low-role insider, T3 compromised gateway, T4 compromised MCP host, T5 network attacker, T6 malicious node or policy server, T7 operator with root on the OpenBao host.</p>
+<div class="tw"><table><thead><tr><th>#</th><th>Threat</th><th>Actor → asset</th><th>Mitigation</th><th>Residual risk</th></tr></thead><tbody><tr><td>1</td><td>Agent tricked into buying, looping publishes, draining gas</td><td>T1 → A1</td><td>Human confirmation of every write; caps per order, per user per day, per wallet per day, at queue time and before running; signer caps and gas budget</td><td>A user approves a malicious confirmation</td></tr><tr><td>2</td><td>Agent sends a secret to an attacker URL</td><td>T1 → A4</td><td>Secrets bound to owner + allowed origins; worker refuses other origins; publish only to allowlisted nodes</td><td>Origins entered by mistake</td></tr><tr><td>3</td><td>Phishing via elicitation URLs</td><td>T1/T4 → A4</td><td>Keycloak login as same <code>sub</code>, single-use 10-min requests, server-generated purpose, strict CSP</td><td>Secret typed on a lookalike domain</td></tr><tr><td>4</td><td>Gateway compromise signs anything</td><td>T3 → A1</td><td>Separate signer pod with policy, mTLS, NetworkPolicy; gateway has no OpenBao signing access</td><td>Policy-compliant purchases up to the daily cap</td></tr><tr><td>6</td><td>Arbitrary message signing</td><td>T3 → A1/A2</td><td>Message templates only (walt.id challenge, DDO credential, 32-byte node auth hash, rate-limited); no typed data; signer computes every digest</td><td>Template-shaped message replayed within 5 min</td></tr><tr><td>7</td><td>walt.id session used to export did:web key or raw VCs</td><td>T3 → A2/A3</td><td>Vendor-side route-allowlist proxy; client-side <code>sign()</code> block; single-use <code>Web3.kt</code> nonce patch</td><td>Vendor proxy misconfiguration exposes every hosted organisation</td></tr><tr><td>7a</td><td>Vendor-hosted wallet compromised</td><td>vendor → A2/A3</td><td>Tenant isolation per org address; vendor audit; credentials can be revoked and re-issued</td><td>Vendor can present the org's credentials, cannot move funds</td></tr><tr><td>8</td><td>Gaia-X credentials harvested by a rogue verifier</td><td>T6 → A2</td><td>Verifier + node allowlists before presenting; audit</td><td><code>vc+jwt</code> cannot be holder-bound today</td></tr><tr><td>9</td><td>Node operator decrypts share passwords</td><td>T6 → A4/A5</td><td>Publish only to org-run nodes; share expiry, rotation, revoke deletes share</td><td>Ciphertext on chain is permanent</td></tr><tr><td>11</td><td>Audit tampering</td><td>T2/T3 → A6</td><td>INSERT-only role, hash chain, anchors in OpenBao, SIEM export</td><td>A DB superuser can rewrite rows; the anchor detects it</td></tr><tr><td>12</td><td>Key extraction from OpenBao memory</td><td>T7 → A1</td><td>KMS auto-unseal, dedicated host, mlock, encrypted disk, audit devices, small hot-wallet balance</td><td><b>Without an HSM, root on an unsealed host can extract the key</b></td></tr><tr><td>13</td><td>Token passthrough / audience confusion</td><td>T4/T5 → all</td><td>Gateway checks <code>aud</code>, <code>iss</code>, <code>azp</code>; never forwards the user token; signer uses its own client credentials</td><td>–</td></tr><tr><td>14</td><td>DoS on the single-writer queue</td><td>T2 → availability</td><td>Per-user quotas, max pending jobs, deadlines, grace period for in-flight writes</td><td>One slow transaction delays others by up to 180 s</td></tr></tbody></table></div>
+<div class="callout warn"><b>OpenBao without an HSM.</b> Acceptable when hardened (KMS auto-unseal or Shamir 3-of-5, root token revoked, key generated in the plugin, signer policy allowing only sign on its own key, audit devices, dedicated host). The residual risk — root on an unsealed host can read memory — is bounded by keeping the wallet a <b>hot wallet</b> with a small balance, topped up from a separate treasury.</div>
+
+<h3 id="findings">Open residual findings</h3>
+<div class="tw"><table><thead><tr><th>Finding</th><th>Why it stays open</th><th>Mitigation now</th><th>Fix</th></tr></thead><tbody><tr><td><b>M5</b> signer signs any 32-byte value as EIP-191 (<code>ocean-node-auth</code>)</td><td>ocean.js / nautilus pass only <code>keccak256(address+nonce+command)</code>, so the signer cannot check the preimage</td><td>Rate limit (120/min) and audit. The hot wallet must not own or co-sign any Safe or contract accepting <code>eth_sign</code>-style signatures</td><td>nautilus passes the structured node request to a signer hook; the signer recomputes the hash with a command allowlist</td></tr><tr><td><b>M4</b> raw VCs readable through the walt.id proxy (<code>GET …/credentials</code> returns <code>document</code>); <code>usePresentationRequest</code> bodies unchecked by the proxy</td><td>The proxy runs on the vendor side</td><td>Gateway lists only metadata and checks verifiers. Against a compromised gateway: none</td><td>Vendor proxy strips <code>document</code>/<code>parsedDocument</code> and enforces the verifier allowlist per tenant</td></tr><tr><td><b>Price-raise window</b></td><td>The worker re-reads the price and refuses anything above the confirmed estimate, but the last read happens just before the order transaction; a raise between that read and the mined order is not seen by the gateway</td><td>Signer policy: approvals only to recognised spenders, per-token daily approval cap, gas and tx-count budgets; small hot-wallet balance</td><td>Bound the paid amount on chain to the confirmed estimate</td></tr></tbody></table></div>
+
+<h3 id="gates">Security gates</h3>
+<div class="tw"><table><thead><tr><th>Gate</th><th>When</th><th>Contents</th></tr></thead><tbody><tr><td>G0</td><td>before coding</td><td>Threat model reviewed and signed off with the customer; custody decision (KMS or Shamir)</td></tr><tr><td>G1</td><td>every PR (CI)</td><td>pnpm supply-chain settings (3-day <code>minimumReleaseAge</code>, <code>trustPolicy: no-downgrade</code>, <code>blockExoticSubdeps</code>, <code>strictDepBuilds</code>); Semgrep/CodeQL, <code>pnpm audit</code>/OSV, Trivy (images, licenses), gitleaks, SBOM, pinned digests, license allowlist, <code>drizzle-kit check</code>, <code>helm lint</code>, kube-linter, plugin build reproducibility</td></tr><tr><td>G2</td><td>before the PoC demo</td><td>Prompt-injection suite, signer negative tests, replay tests, NetworkPolicy tests, canary secrets</td></tr><tr><td>G3</td><td>before go-live</td><td>External pen test (pages, OAuth), OpenBao hardening checklist, key ceremony, revocation drill, legal review of OEC terms, Drizzle 1.0 GA</td></tr><tr><td>ongoing</td><td>every release</td><td><code>/security-review</code> of the diff, plus a human reviewer for signer and secret-page changes</td></tr></tbody></table></div>
+</section>
+
+<footer>Generated from <code>docs/agent-architecture.md</code>, <code>README.md</code>, <code>apps/gateway/contracts.ts</code> and the gateway, signer and tx-policy code. Diagrams are inline SVG; the page loads nothing from the network.</footer>
+</main>
+</div>
+<script>
+(function(){var b=document.getElementById('theme'),r=document.documentElement;b.addEventListener('click',function(){var d=r.getAttribute('data-theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');r.setAttribute('data-theme',d==='dark'?'light':'dark');});})();
+</script>
+</body>
+</html>

@@ -1,0 +1,58 @@
+{{- if .Values.postgresql.cnpg.enabled }}
+{{- $c := .Values.postgresql.cnpg -}}
+# Optional CloudNativePG cluster. CNPG creates the owner secret `<name>-app` (key `uri`),
+# which the migration job uses. Roles nautilus_app, audit_writer and audit_reader and their
+# grants come from the migrations; their passwords come from existing basic-auth Secrets.
+# Create the gateway's DATABASE_URL / AUDIT_DATABASE_URL / AUDIT_READER_DATABASE_URL
+# Secrets from those passwords (host: <name>-rw, sslmode=verify-full with the CNPG CA).
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ include "nautilus-mcp.fullname" . }}-pg
+  labels:
+    {{- include "nautilus-mcp.componentLabels" (list . "postgres") | nindent 4 }}
+spec:
+  instances: {{ $c.instances }}
+  imageName: {{ $c.imageName }}
+  primaryUpdateStrategy: unsupervised
+  enableSuperuserAccess: false
+  bootstrap:
+    initdb:
+      database: {{ $c.database }}
+      owner: {{ $c.owner }}
+  storage:
+    size: {{ $c.storage.size }}
+    {{- with $c.storage.storageClass }}
+    storageClass: {{ . }}
+    {{- end }}
+  resources:
+    {{- toYaml $c.resources | nindent 4 }}
+  postgresql:
+    parameters:
+      log_connections: "on"
+      log_disconnections: "on"
+      password_encryption: scram-sha-256
+    pg_hba:
+      - hostssl all all all scram-sha-256
+  {{- $roles := list }}
+  {{- range $name, $r := $c.managedRoles }}
+  {{- if $r.passwordSecret }}
+  {{- $roles = append $roles (dict "name" $name "passwordSecret" $r.passwordSecret) }}
+  {{- end }}
+  {{- end }}
+  {{- if $roles }}
+  managed:
+    roles:
+      {{- range $roles }}
+      - name: {{ .name }}
+        ensure: present
+        login: true
+        superuser: false
+        createdb: false
+        createrole: false
+        inherit: true
+        passwordSecret:
+          name: {{ .passwordSecret }}
+      {{- end }}
+  {{- end }}
+{{- end }}

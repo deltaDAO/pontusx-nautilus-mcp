@@ -1,0 +1,161 @@
+{
+  "ifResourceExists": "SKIP",
+  "clients": [
+    {
+      "clientId": "nautilus-mcp-client",
+      "name": "nautilus-mcp (agent hosts)",
+      "description": "Public client with PKCE for MCP hosts (Claude Code, Claude Desktop, IDEs).",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": false,
+      "fullScopeAllowed": true,
+      "redirectUris": [
+        "http://127.0.0.1/*",
+        "http://localhost/*",
+        "https://claude.ai/api/mcp/auth_callback"
+      ],
+      "webOrigins": [
+        "+"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "access.token.lifespan": "300",
+        "post.logout.redirect.uris": "+",
+        "oauth2.device.authorization.grant.enabled": "false"
+      },
+      "defaultClientScopes": [
+        "profile",
+        "roles",
+        "basic"
+      ],
+      "optionalClientScopes": [
+        "offline_access"
+      ],
+      "protocolMappers": [
+        {
+          "name": "audience nautilus-mcp-gateway",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true",
+            "included.client.audience": "nautilus-mcp-gateway"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "nautilus-mcp-gateway",
+      "name": "nautilus-mcp gateway",
+      "description": "Confidential client: resource server for MCP tokens and login for the secret, confirm and admin pages.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": true,
+      "redirectUris": [
+        "https://mcp.example.com/*"
+      ],
+      "webOrigins": [
+        "https://mcp.example.com"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "access.token.lifespan": "300",
+        "post.logout.redirect.uris": "https://mcp.example.com/*"
+      },
+      "defaultClientScopes": [
+        "profile",
+        "roles",
+        "basic"
+      ],
+      "protocolMappers": [
+        {
+          "name": "audience nautilus-mcp-gateway",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true",
+            "included.client.audience": "nautilus-mcp-gateway"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "nautilus-signer-caller",
+      "name": "nautilus-mcp gateway -> signer",
+      "description": "Client credentials of the gateway when it calls the signer. The signer authorizes by azp.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "fullScopeAllowed": false,
+      "attributes": {
+        "access.token.lifespan": "300",
+        "use.refresh.tokens": "false",
+        "client_credentials.use_refresh_token": "false"
+      },
+      "defaultClientScopes": [
+        "basic"
+      ],
+      "protocolMappers": [
+        {
+          "name": "audience nautilus-signer",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true",
+            "included.custom.audience": "nautilus-signer"
+          }
+        }
+      ]
+    }
+  ],
+  "roles": {
+    "client": {
+      "nautilus-mcp-gateway": [
+        {
+          "name": "ocean:read",
+          "description": "Read tools: search, get asset, compute envs/status, Nextcloud browse, credentials, Gaia-X check, get_job",
+          "clientRole": true
+        },
+        {
+          "name": "ocean:publish",
+          "description": "Publish, edit, price, revoke assets; request and list secrets",
+          "clientRole": true
+        },
+        {
+          "name": "ocean:consume",
+          "description": "Access assets, start compute, fetch compute results",
+          "clientRole": true
+        },
+        {
+          "name": "ocean:admin",
+          "description": "audit_query and the credential import page",
+          "clientRole": true
+        }
+      ]
+    }
+  }
+}
