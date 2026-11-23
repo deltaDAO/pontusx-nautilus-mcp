@@ -12,7 +12,7 @@ keywords:
   - ocean-protocol
   - nautilus
   - openbao
-home: https://github.com/deltaDAO/nautilus-mcp
+home: https://github.com/deltaDAO/pontusx-nautilus-mcp
 annotations:
   # Every image used by the chart, pinned by digest (security gate G1).
   artifacthub.io/images: |
