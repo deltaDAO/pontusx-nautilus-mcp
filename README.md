@@ -1,8 +1,25 @@
 # nautilus-mcp
 
-An MCP server that lets AI agents publish and consume Ocean Enterprise assets through
-[nautilus](https://github.com/deltaDAO/nautilus) (`@deltadao/nautilus` 2.0.0-beta.3) on
-behalf of the people in an organisation, with:
+An [MCP](https://modelcontextprotocol.io) server that lets AI agents (Claude, or any other
+MCP host) search, publish, buy and run compute on Ocean Enterprise assets through
+[nautilus](https://github.com/deltaDAO/nautilus) (`@deltadao/nautilus` 2.0.0-beta.3), on
+behalf of the people in an organisation.
+
+A user connects their agent to the gateway and signs in with the organisation's Keycloak.
+The agent can then read freely, but every write or payment is queued, shown to the user on
+a confirmation page, and only signed after they approve it. Signing happens in a separate
+signer process that holds the organisation wallet and refuses anything outside its policy.
+
+**Contents:** [How it works](#how-it-works) · [MCP tools](#mcp-tools) ·
+[Architecture](#architecture) · [Repository layout](#repository-layout) ·
+[Local development](#local-development) · [Full stack with docker compose](#full-stack-with-docker-compose) ·
+[Kubernetes](#kubernetes-install-against-an-existing-keycloak) · [CLI](#cli) ·
+[DDO storage](#ddo-storage-ipfs-or-your-own-s3) · [Configuration](#configuration-reference) ·
+[Security model](#security-model) · [CI](#supply-chain-and-ci-gate-g1)
+
+## How it works
+
+Main properties:
 
 - **one shared organisation wallet**, held in OpenBao and used only by a separate,
   policy-enforcing signer;
@@ -20,8 +37,55 @@ network, and paid operations default to **devEURAU**
 need no payment token. Signed DDOs are stored on **IPFS** by default, or in the customer's own
 **S3** bucket ([DDO storage](#ddo-storage-ipfs-or-your-own-s3)).
 
+A typical write, for example publishing a file:
+
+1. The agent calls `publish_asset` with a file from the Nextcloud publish folder.
+2. The gateway checks the user's Keycloak role, validates the input, queues a job and returns
+   a link to a confirmation page.
+3. The user opens the link, signs in, and checks the file, hash, price, node and allow list.
+4. After approval, a queue worker builds the transactions; the signer checks each one
+   against its policy and signs it with the wallet key held in OpenBao.
+5. The agent polls `get_job` for the result (the new asset's DID). Every step is written to
+   the audit log under the user's Keycloak identity.
+
+When a tool needs a password or API key (for example to publish from a protected URL), the
+agent calls `request_secret`. The user types the value on a gateway page, and the agent only
+ever gets an opaque `secretRef` back.
+
 The full design, threat model and security gates are in the design doc
-[`docs/agent-architecture.md`](docs/agent-architecture.md).
+[`docs/agent-architecture.md`](docs/agent-architecture.md); a visual overview is in
+[`docs/architecture.html`](docs/architecture.html).
+
+## MCP tools
+
+Each tool needs a Keycloak client role on `nautilus-mcp-gateway`. Map the roles to your
+groups to decide who may do what. Tools marked **confirm** queue a job that a human must
+approve in the browser before anything is signed or paid.
+
+| Tool | Role | What it does |
+| --- | --- | --- |
+| `whoami` | `ocean:read` | The signed-in user, client, roles, network and payment token. |
+| `get_job` | `ocean:read` | Status and result of a queued write (publish, purchase, compute). |
+| `search_assets` | `ocean:read` | Full-text search of the ocean-node index; returns DIDs and short metadata. |
+| `get_asset` | `ocean:read` | Metadata, services, prices and access rules of one asset (files are never shown). |
+| `list_compute_envs` | `ocean:read` | Compute-to-Data environments of the node, with resources, fees and queue state. |
+| `get_compute_status` | `ocean:read` | Status and result list of a compute job started by the organisation wallet. |
+| `nextcloud_browse` | `ocean:read` | Lists the Nextcloud publish folder (metadata only). |
+| `list_credentials` | `ocean:read` | Verifiable credentials in the organisation's walt.id wallet (ids, types, issuer, validity). |
+| `verify_gaiax_participant` | `ocean:read` | Checks the organisation's Gaia-X participant credentials and returns pass/fail checks. |
+| `request_secret` | `ocean:publish` | Asks the user to enter a secret on a gateway page; returns a `secretRef`. |
+| `list_secrets` | `ocean:publish` | The user's secret references with status and allowed origins (never values). |
+| `publish_asset` | `ocean:publish` | **confirm.** Publishes a Nextcloud file or URL as an asset with an access or compute service, free or fixed price. |
+| `edit_asset` | `ocean:publish` | **confirm.** Changes name, description, author, license, tags or the address allow list. |
+| `set_price` | `ocean:publish` | **confirm.** Changes the fixed price of a service the organisation owns. |
+| `revoke_asset` | `ocean:publish` | **confirm.** Revokes an asset permanently and deletes its Nextcloud share links. |
+| `access_asset` | `ocean:consume` | **confirm.** Buys an access service and delivers the file into the user's Nextcloud inbox. |
+| `start_compute` | `ocean:consume` | **confirm.** Starts a Compute-to-Data job (algorithm on dataset), paying orders, fees and escrow. |
+| `get_compute_result` | `ocean:consume` | **confirm.** Copies a finished job's result into the user's Nextcloud inbox. |
+| `audit_query` | `ocean:admin` | Searches the hash-chained audit log by user, job, action, outcome and time. |
+
+Agents should also load the Agent Skill in [`skill/SKILL.md`](skill/SKILL.md), which
+explains how to use these tools safely (confirmations, secrets, polling).
 
 ## Architecture
 
@@ -69,11 +133,51 @@ docker run IMAGE dist/apps/gateway/cli.js migrate  # also: doctor | setup keyclo
 | `skill/SKILL.md` | Agent Skill: how agents use the tools safely |
 | `.github/workflows/ci.yml` | Security gate G1 |
 
-## Quickstart (development, docker compose)
+Inside `apps/gateway`:
+
+| Path | Content |
+| --- | --- |
+| `core/mcp` | MCP endpoint, bearer-token auth, tool registry (role check, input check, output guard, audit) |
+| `core/web` | Keycloak login and the secret, confirm and admin pages |
+| `core/jobs` | Postgres job queue, worker and spend policy |
+| `core/tools` | `whoami`, `get_job`, `audit_query`, `request_secret`, `list_secrets` |
+| `ocean` | Asset, publish, purchase and compute tools and their job executors (nautilus) |
+| `integrations/nextcloud`, `integrations/waltid`, `integrations/gaiax` | Nextcloud, walt.id and Gaia-X tools |
+| `secrets`, `signer` | OpenBao KV secret store and the mTLS client for the signer |
+| `cli.ts` | Operations CLI ([CLI](#cli)) |
+
+## Local development
+
+Requirements: Node.js 22 or later and pnpm (the version pinned in `package.json`, enabled
+through corepack). Use pnpm only; the supply-chain settings in `pnpm-workspace.yaml` depend
+on it.
+
+```sh
+corepack enable
+pnpm install --frozen-lockfile
+pnpm typecheck      # tsc, no output
+pnpm build          # compiles to dist/
+pnpm test           # builds, then runs the node:test suites in dist/
+```
+
+| Script | What it does |
+| --- | --- |
+| `pnpm start:gateway` | Runs the built gateway (`dist/apps/gateway/main.js`) |
+| `pnpm start:signer` | Runs the built signer (`dist/apps/signer/main.js`) |
+| `pnpm cli <command>` | Runs the operations CLI ([CLI](#cli)) |
+| `pnpm db:generate` | Generates a new migration from `libs/db/schema.ts` (drizzle-kit) |
+| `pnpm db:check` | Checks that the committed migrations are consistent |
+
+Both apps read their configuration from environment variables and refuse to start until it
+is complete ([Configuration reference](#configuration-reference)). They also need Postgres,
+Keycloak, OpenBao and Nextcloud, so the easiest way to run them is the compose stack below.
+
+## Full stack with docker compose
 
 Requirements: Docker with Compose v2, a testnet RPC URL and a testnet ocean-node URL, and
-the [`openbao-plugin-secp256k1`](../openbao-plugin-secp256k1) repository checked out next to
-this one (or `OPENBAO_PLUGIN_SRC` pointing at it).
+the `openbao-plugin-secp256k1` repository (key generation and digest signing only) checked
+out next to this one. If it lives elsewhere, set `OPENBAO_PLUGIN_SRC` in `.env` to its path
+or to a git URL pinned to a commit.
 
 ```sh
 cd deploy/compose
@@ -241,6 +345,24 @@ helm test nautilus-mcp -n nautilus-mcp --logs   # cli.js doctor: OIDC, audience,
 ```
 
 Then connect an agent host to `https://mcp.example.com/mcp` and sign in as a test user.
+
+## CLI
+
+The gateway image includes an operations CLI (`dist/apps/gateway/cli.js`, or `pnpm cli`
+locally). It reads the same environment variables as the gateway.
+
+| Command | What it does |
+| --- | --- |
+| `migrate` | Applies the database migrations (`MIGRATION_DATABASE_URL`, else `DATABASE_URL`). |
+| `doctor` | Checks every integration (OIDC, audience, Nextcloud, OpenBao, walt.id, DDO store, node, RPC, balance) and prints a pass/fail table. |
+| `setup keycloak --out FILE` | Creates the clients, roles and audience mappers in an existing realm; client secrets go to `FILE` (mode 0600), never to stdout. |
+| `audit verify` | Re-walks the audit hash chain and compares it with the OpenBao anchor, if set up. |
+| `audit anchor` | Writes the chain head, write-once, to OpenBao KV `<BAO_KV_MOUNT>/audit-anchors/<seq>`. |
+
+```sh
+docker compose run --rm gateway dist/apps/gateway/cli.js doctor   # compose stack
+pnpm cli doctor                                                   # local build
+```
 
 ## DDO storage (IPFS or your own S3)
 
