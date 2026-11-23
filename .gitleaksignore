@@ -1,0 +1,6 @@
+# Fake test fixtures (no real credentials):
+# - dummy client secret in the config test env
+# - dummy JWT and truncated PEM headers used to test the output guard
+43a33704ebe48c2fa8c22661e325be44de097d2c:libs/config/config.test.ts:generic-api-key:13
+43a33704ebe48c2fa8c22661e325be44de097d2c:libs/secrets/guard.test.ts:jwt:8
+43a33704ebe48c2fa8c22661e325be44de097d2c:libs/secrets/guard.test.ts:private-key:60
