@@ -1,5 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common'
 import {
+  AccessKeyTokenSource,
+  WalletApi2VcSigner,
   createLogger,
   type EscrowPaymentQuote,
   type LogEvent,
@@ -23,7 +25,9 @@ import {
   WALTID,
   type WaltIdService
 } from '../contracts.js'
+import { actorFor } from '../integrations/waltid/presentation.js'
 import type { SignerClient } from '../signer/signer-client.js'
+import { assertDdoSigningKey, resolveDdoVerificationKey } from './ddo-signing.js'
 import { createRemoteStore } from './remote-store.js'
 
 export interface PaymentToken {
@@ -50,6 +54,33 @@ const LEVELS: Record<GatewayConfig['LOG_LEVEL'], LoggingLevel> = {
 @Injectable()
 export class NautilusService implements NautilusProvider {
   private instance?: Promise<Nautilus>
+  private signingWallet?: ReturnType<typeof WalletApi2VcSigner.withAccessKey>
+
+  ddoSigner() {
+    const c = this.config
+    return this.signingWallet ??= WalletApi2VcSigner.withAccessKey({
+      gateway: AccessKeyTokenSource.gatewayUrl(c.PONTUSX_WALLET_URL),
+      ...(c.PONTUSX_ACCESS_KEY_FILE ? { accessKeyFile: c.PONTUSX_ACCESS_KEY_FILE } : { accessKey: c.PONTUSX_ACCESS_KEY }),
+      organization: c.PONTUSX_ORGANIZATION,
+      allowInsecureTransport: c.ALLOW_INSECURE_HTTP,
+      signer: this.signer,
+      actor: () => actorFor(this.signer.currentCallContext()?.onBehalfOf.sub),
+      resolveVerificationKey: resolveDdoVerificationKey
+    })
+  }
+
+  async preflightDdoSigning(address: string, signal?: AbortSignal): Promise<void> {
+    const { tokenSource } = this.ddoSigner()
+    tokenSource.preferAddress(address)
+    const { signing } = await tokenSource.check(signal)
+    if (!signing) throw new Error('The wallet grant names no DDO signing key')
+    await assertDdoSigningKey(signing.did, signing.keyId)
+  }
+
+  async onModuleDestroy() {
+    await this.signingWallet?.tokenSource.revoke(AbortSignal.timeout(5000)).catch(() => undefined)
+  }
+
   private readonly tokens = new Map<string, Promise<PaymentToken>>()
 
   constructor(
@@ -222,6 +253,7 @@ export class NautilusService implements NautilusProvider {
     return Nautilus.create(this.signer, {
       config,
       remoteStore: this.remoteStore(),
+      ddoSigner: this.ddoSigner(),
       credentials,
       verificationProvider,
       confirmProviderFees: (fees) => this.refuseProviderFees(fees),

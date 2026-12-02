@@ -102,7 +102,7 @@ export class SigningService {
   }
 
   async signMessage(input: { message?: string; rawMessage?: string }, ctx: CallContext): Promise<string> {
-    const decision = evaluateMessage(input, this.key.address)
+    const decision = evaluateMessage(input, this.key.address, this.chainId)
     if (!decision.allowed) {
       this.log.warn({ ...ctx, decision: 'denied', reason: decision.reason }, 'sign-message refused')
       throw new PolicyRejection(decision.reason)

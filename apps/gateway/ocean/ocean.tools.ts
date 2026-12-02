@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { Inject, Injectable } from '@nestjs/common'
 import {
   getCredentials,
@@ -90,6 +91,7 @@ const clip = (value: unknown, max = 2_000) =>
 
 /** What the publish executor needs beyond the tool input; stored with the job. */
 export interface PublishPrepared {
+  resumeNft?: string
   nextcloudPath?: string
   expectedSha256?: string
   /** The file's size in bytes, declared in the DDO so consumers can cap the download. */
@@ -434,7 +436,27 @@ export class OceanTools {
       input: publishInputSchema,
       handler: async (input, ctx) => {
         this.assertTrustedNode()
+        if (input.allowedAddresses.some(address => address === '*') && !input.verifiedAccess)
+          throw new OceanToolError('all ETH addresses requires Gaia-X Participant verification')
+        if (input.gaiaX && input.verifiedAccess)
+          throw new OceanToolError('select one Gaia-X access policy')
+        if (input.trustedAlgorithmDids && (input.serviceType !== 'compute' || input.algorithm))
+          throw new OceanToolError('trustedAlgorithmDids requires a compute dataset')
         const prepared: PublishPrepared = {}
+        if (input.resumeFromJobId) {
+          const [original] = await this.db.db.select().from(jobs).where(and(
+            eq(jobs.id, input.resumeFromJobId), eq(jobs.requestedBySub, ctx.principal.sub),
+            eq(jobs.status, 'failed'), eq(jobs.kind, 'publish_asset')
+          )).limit(1)
+          const match = /^publish incomplete: NFT (0x[0-9a-fA-F]{40}) was created \(datatokens: (?:0x[0-9a-fA-F]{40}|none)\)\./.exec(original?.error ?? '')
+          if (!match || !original?.confirmedAt || !('url' in input.file))
+            throw new OceanToolError('recovery requires your confirmed, incomplete URL publication with no pending metadata transaction')
+          const { prepared: _prepared, ...previous } = original.input
+          const { resumeFromJobId: _source, ...requested } = input
+          if (!isDeepStrictEqual(previous, requested) || original.wallet.toLowerCase() !== (await this.nautilus.walletAddress()).toLowerCase())
+            throw new OceanToolError('recovery requires the same publisher and publication inputs')
+          prepared.resumeNft = match[1]
+        }
         let file: Record<string, unknown>
 
         if ('nextcloudPath' in input.file) {
@@ -469,7 +491,8 @@ export class OceanTools {
         }
 
         const summary = {
-          action: 'Publish a new Ocean asset',
+          action: prepared.resumeNft ? 'Complete metadata on the existing Ocean NFT' : 'Publish a new Ocean asset',
+          ...(prepared.resumeNft && { nftAddress: prepared.resumeNft, originalJob: input.resumeFromJobId }),
           name: input.name,
           author: input.author,
           license: input.license,
@@ -478,8 +501,13 @@ export class OceanTools {
           price,
           node: this.config.OCEAN_NODE_URL,
           allowedAddresses: input.allowedAddresses,
-          gaiaX: Boolean(input.gaiaX),
+          gaiaX: Boolean(input.gaiaX || input.verifiedAccess),
+          ...(input.verifiedAccess && { verifiedAccess: input.verifiedAccess }),
+          ...(input.copyrightHolder && { copyrightHolder: input.copyrightHolder }),
+          ...(input.participantCredentialUrl && { participantCredentialUrl: input.participantCredentialUrl }),
           orderValiditySeconds: input.timeoutSeconds,
+          ...(input.algorithm && { assetType: 'algorithm', algorithm: input.algorithm }),
+          ...(input.trustedAlgorithmDids && { trustedAlgorithmDids: input.trustedAlgorithmDids }),
           publisher: await this.nautilus.walletAddress()
         }
         return this.enqueue(
@@ -536,13 +564,18 @@ export class OceanTools {
         const resulting = [...new Set([...current, ...(input.addAllowedAddresses ?? []).map((a) => a.toLowerCase())])].filter(
           (address) => !removed.has(address)
         )
-        if (resulting.length === 0) throw new OceanToolError('the allow list would become empty')
+        if (input.allowAllEthAddresses && (input.verifiedAccess !== 'Gaia-X Participant' || input.addAllowedAddresses || input.removeAllowedAddresses))
+          throw new OceanToolError('select Gaia-X Participant with all ETH addresses and omit individual address changes')
+        if (input.license && input.licenseDocumentUrl) throw new OceanToolError('choose one license representation')
+        if (input.accessDuration && !getServices(asset).some(s => s.id === input.accessDuration?.serviceId && s.type === 'access'))
+          throw new OceanToolError('the duration must target an existing access service')
+        if (!input.allowAllEthAddresses && resulting.length === 0) throw new OceanToolError('the allow list would become empty')
         const summary = {
           action: 'Edit an Ocean asset',
           did,
           name: getMetadata(asset).name,
           changes,
-          allowedAddressesAfter: resulting
+          allowedAddressesAfter: input.allowAllEthAddresses ? ['*'] : resulting
         }
         return this.enqueue(
           ctx,

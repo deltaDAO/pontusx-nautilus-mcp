@@ -215,3 +215,66 @@ diff --git a/_esm/access/settlement.js b/_esm/access/settlement.js
      return { kind: 'order', datatokenAddress, request };
  }
  /**
+diff --git a/_esm/node/OceanNodeClient.js b/_esm/node/OceanNodeClient.js
+--- a/_esm/node/OceanNodeClient.js
++++ b/_esm/node/OceanNodeClient.js
+@@ -1,5 +1,5 @@
+ import { Aquarius, OceanNodeProviderError, P2pError, PROTOCOL_COMMANDS, ProviderInstance, responseBodyToAsyncIterable, signRequest } from '@oceanprotocol/lib';
+-import { getAddress, isAddress, isHexString, keccak256, toUtf8Bytes } from 'ethers';
++import { getAddress, getBytes, isAddress, isHexString, keccak256, toUtf8Bytes } from 'ethers';
+ import { assertQualifiedJobId, assertResultIndex, withQualifiedJobId } from '../compute/jobs.js';
+ import { readRegoValidation, readSsiCapabilities, readSsiInitiate, readSsiStatus, SSI_COMMANDS } from '../identity/ssi.js';
+ import { debugEnabled, debugRaw } from '../log/debug.js';
+@@ -1370,7 +1370,15 @@
+     async encryptOnce(data, policyServer, signal, nodeUri) {
+         let result;
+         try {
+-            result = await ProviderInstance.encrypt(data, this.chainId, nodeUri, this.auth, policyServer ?? undefined, signal);
++            let auth = this.auth;
++            if (isSigner(auth)) {
++                const consumerAddress = await auth.getAddress();
++                const nonce = String((await ProviderInstance.getNonce(nodeUri, consumerAddress, signal)) + 1);
++                const digest = keccak256(toUtf8Bytes(consumerAddress + nonce + PROTOCOL_COMMANDS.ENCRYPT));
++                const signature = await auth.signMessage(getBytes(digest));
++                auth = { consumerAddress, nonce, signature };
++            }
++            result = await ProviderInstance.encrypt(data, this.chainId, nodeUri, auth, policyServer ?? undefined, signal);
+         }
+         catch (error) {
+             return { error: OceanNodeError.from('encrypt', error) };
+diff --git a/_esm/publish/reuse.js b/_esm/publish/reuse.js
+--- a/_esm/publish/reuse.js
++++ b/_esm/publish/reuse.js
+@@ -21,9 +21,10 @@
+         if (!info.exchangeId)
+             throw new Error(`Datatoken ${datatokenAddress} lists a fixed-rate exchange whose id could not be read.`);
+         const exchange = new FixedRateExchange(chainConfig.fixedRateExchangeAddress, signer, chainConfig.chainId, chainConfig);
+-        const [details, fees] = await Promise.all([
++        const [details, fees, allowedSwapper] = await Promise.all([
+             exchange.getExchange(info.exchangeId),
+-            exchange.getFeesInfo(info.exchangeId)
++            exchange.getFeesInfo(info.exchangeId),
++            exchange.getAllowedSwapper(info.exchangeId)
+         ]);
+         return {
+             schema: 'fixed',
+@@ -33,7 +34,8 @@
+             fixedRate: details.fixedRate,
+             marketFee: fees.marketFee,
+             marketFeeCollector: fees.marketFeeCollector,
+-            allowedSwapper: details.allowedSwapper,
++            allowedSwapper,
++            enterpriseSwapper: info.templateId === 2 ? datatokenAddress : undefined,
+             withMint: Boolean(details.withMint),
+             paymentCollector
+         };
+@@ -88,7 +90,8 @@
+             differs('the market fee', existing.marketFee, expected.marketFee);
+         if (!sameAddress(existing.marketFeeCollector, expected.marketFeeCollector))
+             differs('the market fee collector', existing.marketFeeCollector, expected.marketFeeCollector);
+-        const allowed = expected.allowedConsumer || ZERO_ADDRESS;
++        // ERC20TemplateEnterprise.createFixedRate forces the token itself to be the swapper.
++        const allowed = existing.enterpriseSwapper ?? (expected.allowedConsumer || ZERO_ADDRESS);
+         if (!sameAddress(existing.allowedSwapper, allowed))
+             differs('the allowed consumer', existing.allowedSwapper, allowed);
+         const withMint = expected.withMint !== false;

@@ -11,7 +11,7 @@
  * The gateway no longer signs walt.id web3 login challenges: it reaches the organisation's
  * wallet with an access key, so a challenge (a three-part JWS) is refused like anything else.
  */
-export type MessageKind = 'ddo-credential' | 'ocean-node-auth'
+export type MessageKind = 'ddo-address-proof' | 'ddo-credential' | 'ocean-node-auth'
 
 export type MessageDecision = { allowed: true; kind: MessageKind } | { allowed: false; reason: string }
 
@@ -57,7 +57,7 @@ function isDdoCredential(payload: Record<string, unknown>): boolean {
   )
 }
 
-export function evaluateMessage(input: { message?: string; rawMessage?: string }, wallet: string): MessageDecision {
+export function evaluateMessage(input: { message?: string; rawMessage?: string }, wallet: string, chainId?: number): MessageDecision {
   if (input.rawMessage !== undefined) {
     if (/^0x[0-9a-fA-F]{64}$/.test(input.rawMessage)) return { allowed: true, kind: 'ocean-node-auth' }
     return { allowed: false, reason: 'raw messages must be exactly 32 bytes' }
@@ -65,6 +65,17 @@ export function evaluateMessage(input: { message?: string; rawMessage?: string }
 
   const message = input.message
   if (typeof message !== 'string' || message.length === 0) return { allowed: false, reason: 'empty message' }
+  if (message.startsWith('Pontus-X DDO signing v1\n')) {
+    const fields = /^Pontus-X DDO signing v1\nchainId: ([1-9]\d*)\ndid: did:ope:[a-f0-9]{64}\npayloadSha256: [a-f0-9]{64}\nissuedAt: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)$/.exec(message)
+    if (fields && fields[0] === message && fields[1] === String(chainId)) {
+      const issuedAt = fields[2]
+      const time = Date.parse(issuedAt)
+      if (Number.isFinite(time) && new Date(time).toISOString() === issuedAt.replace('Z', '.000Z') &&
+          Math.abs(Date.now() - time) < 300_000)
+        return { allowed: true, kind: 'ddo-address-proof' }
+    }
+    return { allowed: false, reason: 'invalid DDO address proof' }
+  }
   const parts = message.split('.')
 
   if (parts.length === 2) {

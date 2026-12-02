@@ -36,17 +36,29 @@ export const pricingSchema = z.discriminatedUnion('type', [
 ])
 
 export const publishInputSchema = z.strictObject({
+  resumeFromJobId: z.string().uuid().optional().describe('Complete a failed URL publication on its existing NFT, using the same inputs.'),
   name: text(256),
   description: text(10_000),
   author: text(256),
   license: text(256),
   tags: z.array(text(64)).max(20).default([]),
+  algorithm: z.strictObject({
+    language: text(64), version: text(64),
+    container: z.strictObject({
+      entrypoint: text(256), image: text(256), tag: text(128),
+      checksum: z.string().regex(/^sha256:[a-f0-9]{64}$/)
+    })
+  }).optional().describe('Publish an algorithm with this pinned runtime instead of a dataset.'),
+  trustedAlgorithmDids: z.array(didSchema).min(1).max(20).optional().describe('Pin these published algorithms on a compute dataset.'),
   serviceType: z.enum(['access', 'compute']),
   file: z.union([nextcloudFileSchema, urlFileSchema]),
   pricing: pricingSchema,
   /** How long an order stays valid; 0 = forever. */
   timeoutSeconds: z.number().int().min(0).max(315_360_000).default(86_400),
-  allowedAddresses: z.array(addressSchema).min(1).max(100),
+  copyrightHolder: text(256).optional(),
+  participantCredentialUrl: z.url({ protocol: /^https$/ }).optional(),
+  verifiedAccess: z.literal('Gaia-X Participant').optional(),
+  allowedAddresses: z.union([z.array(addressSchema).min(1).max(100), z.tuple([z.literal('*')])]),
   gaiaX: z.boolean().optional()
 })
 export type PublishInput = z.output<typeof publishInputSchema>
@@ -57,9 +69,16 @@ export const editInputSchema = z.strictObject({
   description: text(10_000).optional(),
   author: text(256).optional(),
   license: text(256).optional(),
+  copyrightHolder: text(256).optional(),
+  participantCredentialUrl: z.url({ protocol: /^https$/ }).optional(),
+  licenseDocumentUrl: z.url({ protocol: /^https$/ }).optional(),
+  verifiedAccess: z.literal('Gaia-X Participant').optional(),
+  allowAllEthAddresses: z.literal(true).optional(),
+  accessDuration: z.strictObject({ serviceId: serviceIdSchema, seconds: z.number().int().min(0).max(315_360_000) }).optional(),
   addTags: z.array(text(64)).max(20).optional(),
   addAllowedAddresses: z.array(addressSchema).max(100).optional(),
-  removeAllowedAddresses: z.array(addressSchema).max(100).optional()
+  removeAllowedAddresses: z.array(z.union([addressSchema, z.literal('*')])).max(100).optional()
+    .describe('To narrow wildcard access, remove * and add the permitted addresses in the same edit.')
 })
 export type EditInput = z.output<typeof editInputSchema>
 
