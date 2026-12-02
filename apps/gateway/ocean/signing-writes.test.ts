@@ -15,8 +15,10 @@ import { OceanExecutors } from './ocean.executors.js'
 test('publish and edit sign with the organisation wallet before writing metadata', async (t) => {
   const issuer = 'did:web:org.example'
   const kid = issuer + '#ddo'
+  const kmsAlias = 'oe.00000000-0000-4000-8000-000000000001.kms.example'
   const { publicKey, privateKey } = await generateKeyPair('ES256')
   const jwk = await exportJWK(publicKey)
+  let publishedKey = jwk
   let listed = true
   let withdrawKeyOnSign = false
   const publisher = Wallet.createRandom()
@@ -34,18 +36,18 @@ test('publish and edit sign with the organisation wallet before writing metadata
   }
   t.mock.method(globalThis, 'fetch', async (url: string) => {
     assert.equal(url, 'https://org.example/.well-known/did.json')
-    return Response.json({ id: issuer, assertionMethod: listed ? [{ id: kid, controller: issuer, publicKeyJwk: jwk }] : [] })
+    return Response.json({ id: issuer, assertionMethod: listed ? [{ id: kid, controller: issuer, publicKeyJwk: publishedKey }] : [] })
   })
   t.mock.method(AccessKeyTokenSource.prototype, 'check', async () => ({
     ddoSigning: true, presentAsOrg: true, scopes: ['sign_ddo'], walletId: 'org-wallet',
-    address: publisher.address, signing: { did: issuer, keyId: 'ddo' }
+    address: publisher.address, signing: { did: issuer, keyId: kmsAlias }
   }))
   const signed: Record<string, unknown>[] = []
   const wallet = t.mock.method(WalletApi2HttpClient.prototype, 'signDdo', async (
     walletId: string, keyId: string, document: Record<string, unknown>
   ) => {
     assert.equal(walletId, 'org-wallet')
-    assert.equal(keyId, 'ddo')
+    assert.equal(keyId, kmsAlias)
     assert.equal(document.issuer, issuer)
     signed.push(document)
     if (withdrawKeyOnSign) listed = false
@@ -111,7 +113,11 @@ test('publish and edit sign with the organisation wallet before writing metadata
   await assert.rejects(() => execute('edit_asset', { did, name: 'Denied edit' }), /signature could not be verified/)
   listed = true
   await assert.rejects(() => execute('publish_asset', publication), /signature could not be verified/)
-  assert.equal(wallet.mock.callCount(), 4)
+  listed = true
+  withdrawKeyOnSign = false
+  publishedKey = await exportJWK((await generateKeyPair('ES256')).publicKey)
+  await assert.rejects(() => execute('publish_asset', publication), /signature could not be verified/)
+  assert.equal(wallet.mock.callCount(), 5)
   assert.equal(store.mock.callCount(), 2)
   assert.equal(writes.mock.callCount(), 2)
 })
