@@ -1,0 +1,217 @@
+diff --git a/_esm/compute/index.js b/_esm/compute/index.js
+--- a/_esm/compute/index.js
++++ b/_esm/compute/index.js
+@@ -146,11 +146,45 @@
+     if (!environment.free)
+         throw new Error(`Compute environment ${environment.id} does not offer free jobs. Use compute() instead, or pick an environment whose 'free' options are set.`);
+     const policyServer = await resolvePolicies(node, inputs, consumerAddress, context.policySessions ?? new PolicySessionResolver({ logger }));
++    const datasets = inputs.filter((input) => !input.isAlgorithm).map(toComputeAsset);
++    const algorithm = toComputeAlgorithm(inputs.find((input) => input.isAlgorithm));
++    const resources = resolveResources(environment, config.resources, true);
++    let orders = {};
++    if (config.orderFreeInputs) {
++        config.signal?.throwIfAborted();
++        const initializeResults = await initializeWithValidProviderFee(() => node.initializeCompute({
++            datasets, algorithm, resources, computeEnv: environment.id, consumerAddress,
++            validUntil: environment.free.maxJobDuration, policyServer, signal: config.signal,
++            output: config.output, queueMaxWaitTime: config.queueMaxWaitTime
++        }), (result) => inputs.map((input) => {
++            const initialized = matchInitializeResult(result, input, datatokenFor(input));
++            if (BigInt(initialized.providerFee?.providerFeeAmount ?? 0) !== 0n)
++                throw new Error('Free compute refused a nonzero provider fee');
++            return providerFeeToSend(initialized);
++        }));
++        if (initializeResults.payment)
++            throw new Error('Free compute refused an escrow quote');
++        const settlements = await planOrders({
++            inputs, fees: [], initializeResults, signer, chainConfig: context.chainConfig,
++            consumer: environment.consumerAddress, logger, lookupPrevious: true
++        });
++        for (const { plan } of settlements) {
++            if (plan.kind !== 'order') continue;
++            const { pricing } = plan.request;
++            if (pricing.schema !== 'free' || BigInt(pricing.publishMarketFee.publishMarketFeeAmount) !== 0n)
++                throw new Error('Free compute requires a free service with zero publishing fees');
++        }
++        orders = await sendOrders(settlements, config.signal);
++        for (const asset of [...datasets, algorithm])
++            asset.transferTxId = orders[orderKey(asset.documentId, asset.serviceId)];
++    }
++    config.signal?.throwIfAborted();
+     const jobs = await node.freeComputeStart({
++        signal: config.signal,
+         computeEnv: environment.id,
+-        datasets: inputs.filter((input) => !input.isAlgorithm).map(toComputeAsset),
+-        algorithm: toComputeAlgorithm(inputs.find((input) => input.isAlgorithm)),
+-        resources: resolveResources(environment, config.resources, true),
++        datasets,
++        algorithm,
++        resources,
+         metadata: config.metadata,
+         additionalViewers: config.additionalViewers,
+         output: config.output,
+@@ -158,7 +192,7 @@
+         queueMaxWaitTime: config.queueMaxWaitTime,
+         outputBucketId: config.outputBucketId
+     });
+-    return { jobs, environment };
++    return { jobs, environment, orders };
+ }
+ // #region inputs
+ async function resolveInputs(node, config) {
+@@ -427,6 +461,10 @@
+             serviceIndex: getServiceIndex(input.asset, input.serviceId),
+             initialized,
+             consumer,
++            ...(params.lookupPrevious ? {
++                did: input.asset.id,
++                service: { id: input.serviceId, timeout: getServices(input.asset).find((s) => s.id === input.serviceId)?.timeout }
++            } : {}),
+             maxProviderFee: ceilingFor([fees[index]]),
+             logger
+         });
+@@ -435,9 +473,11 @@
+     return settlements;
+ }
+ /** Sends the planned orders, one after the other, and returns the transfer ids. */
+-async function sendOrders(settlements) {
++async function sendOrders(settlements, signal) {
+     const orders = {};
+     for (const { key, plan } of settlements) {
++        signal?.throwIfAborted();
++        if (signal && plan.request) plan.request.signal = signal;
+         const { transferTxId } = await sendSettlement(plan);
+         // Keyed by DID *and* service: one asset can back two inputs (the algorithm doubling
+         // as a dataset, or a DID listed twice with different services), and a DID-only key
+diff --git a/_types/@types/Compute.d.ts b/_types/@types/Compute.d.ts
+--- a/_types/@types/Compute.d.ts
++++ b/_types/@types/Compute.d.ts
+@@ -69,7 +69,7 @@
+  * Free compute. No order, no escrow, no payment token — but the environment must expose a
+  * `free` configuration, and its access list may restrict who can use it.
+  */
+-export type FreeComputeConfig = Omit<ComputeConfig, 'paymentToken' | 'maxJobDuration' | keyof ProviderFeeLimits | keyof EscrowPaymentLimits>;
++export type FreeComputeConfig = Omit<ComputeConfig, 'paymentToken' | 'maxJobDuration' | keyof ProviderFeeLimits | keyof EscrowPaymentLimits> & { orderFreeInputs?: boolean; signal?: AbortSignal };
+ export interface ComputeStatusConfig {
+     /**
+      * The job's `<environmentHash>-<jobId>` id, as `compute()` and `freeCompute()` return
+diff --git a/_types/compute/index.d.ts b/_types/compute/index.d.ts
+--- a/_types/compute/index.d.ts
++++ b/_types/compute/index.d.ts
+@@ -67,7 +67,7 @@
+  * No orders, no escrow, no payment token — but the environment must expose a `free`
+  * configuration, and its access list may still restrict who may use it.
+  */
+-export declare function freeCompute(config: FreeComputeConfig, context: ComputeContext): Promise<Omit<ComputeResult, 'initializeResults' | 'orders'>>;
++export declare function freeCompute(config: FreeComputeConfig, context: ComputeContext): Promise<Omit<ComputeResult, 'initializeResults' | 'orders'> & { orders?: ComputeResult['orders'] }>;
+ /**
+  * Picks the compute environment.
+  *
+diff --git a/_types/Nautilus/Nautilus.d.ts b/_types/Nautilus/Nautilus.d.ts
+--- a/_types/Nautilus/Nautilus.d.ts
++++ b/_types/Nautilus/Nautilus.d.ts
+@@ -585,7 +585,7 @@
+     /** Starts a paid compute job: orders inputs, funds escrow, then starts. */
+     compute(config: ComputeConfig): Promise<ComputeResult>;
+     /** Starts a free compute job. No orders, no escrow, no payment token. */
+-    freeCompute(config: FreeComputeConfig): Promise<Omit<ComputeResult, 'initializeResults' | 'orders'>>;
++    freeCompute(config: FreeComputeConfig): Promise<Omit<ComputeResult, 'initializeResults' | 'orders'> & { orders?: ComputeResult['orders'] }>;
+     /**
+      * The status of a job, or `undefined` when the node does not know it.
+      *
+diff --git a/_esm/utils/order.js b/_esm/utils/order.js
+--- a/_esm/utils/order.js
++++ b/_esm/utils/order.js
+@@ -69,6 +69,7 @@
+             what: 'provider fee'
+         });
+     const datatoken = new Datatoken(params.signer, params.config.chainId, params.config);
++    params.signal?.throwIfAborted();
+     const response = await datatoken.reuseOrder(params.datatokenAddress, params.validOrderTx, params.providerFees);
+     const receipt = await confirm('reuseOrder', response, params.signer, params.datatokenAddress);
+     return { transferTxId: receipt.hash, reused: true };
+@@ -310,12 +311,14 @@
+ }
+ async function orderFree(request) {
+     const { signer, pricing, route, payer, datatoken, orderParams } = request;
++    request.signal?.throwIfAborted();
+     if (route.atomic) {
+         const receipt = await confirm('buyFromDispenserAndOrder', await datatoken.buyFromDispenserAndOrder(pricing.datatokenAddress, orderParams, route.dispenserAddress), signer, pricing.datatokenAddress);
+         return { transferTxId: receipt.hash, reused: false };
+     }
+     const dispenser = new Dispenser(route.dispenserAddress, signer, request.config.chainId, request.config);
+     await confirm('dispense', await dispenser.dispense(pricing.datatokenAddress, '1', payer), signer, route.dispenserAddress);
++    request.signal?.throwIfAborted();
+     return startOrder(datatoken, pricing.datatokenAddress, orderParams);
+ }
+ /**
+diff --git a/_esm/access/index.js b/_esm/access/index.js
+--- a/_esm/access/index.js
++++ b/_esm/access/index.js
+@@ -89,6 +89,7 @@
+         assetName: asset.credentialSubject?.metadata?.name,
+         service: { id: service.id, timeout: service.timeout, name: service.name },
+         orderOnLookupFailure: config.orderOnLookupFailure,
++        beforeSettlement: config.beforeSettlement,
+         maxProviderFee: config.maxProviderFee,
+         confirmProviderFees: config.confirmProviderFees,
+         logger
+diff --git a/_types/@types/Access.d.ts b/_types/@types/Access.d.ts
+--- a/_types/@types/Access.d.ts
++++ b/_types/@types/Access.d.ts
+@@ -12,6 +12,8 @@
+  */
+ export interface AccessConfig extends ProviderFeeLimits {
+     assetDid: string;
++    /** Checks all planned token charges, in base units, before the first transaction. */
++    beforeSettlement?: (charges: { token: string; amount: bigint }[]) => Promise<void>;
+     /** Defaults to the asset's first `access` service. */
+     serviceId?: string;
+     fileIndex?: number;
+diff --git a/_esm/access/settlement.js b/_esm/access/settlement.js
+--- a/_esm/access/settlement.js
++++ b/_esm/access/settlement.js
+@@ -44,12 +44,14 @@
+     const previous = await reusableOrder(params, quote, operation);
+     // An order in force and no new fee needed: reuse the transaction as it stands. Nothing
+     // is sent, so no fee is checked or asked for, whatever the node quoted.
+-    if (previous && !previous.feeDue)
++    if (previous && !previous.feeDue) {
++        await params.beforeSettlement?.([]);
+         return {
+             kind: 'reused',
+             datatokenAddress,
+             transferTxId: previous.transferTxId
+         };
++    }
+     // Both remaining paths send the fee to the datatoken, which checks it first: refuse
+     // one it would reject here, once. `order()` and `reuseOrder()` check again for their
+     // direct callers, and approve what the fee pulls together with the rest of the order.
+@@ -75,7 +77,8 @@
+         confirmProviderFees: undefined
+     };
+     // An order in force but a new fee period: extend it rather than buying again.
+-    if (previous)
++    if (previous) {
++        await params.beforeSettlement?.(fee ? [fee] : []);
+         return {
+             kind: 'reuse',
+             datatokenAddress,
+@@ -88,6 +91,7 @@
+                 ...allowed
+             }
+         };
++    }
+     const { pricing, price } = await quote();
+     const request = {
+         signer,
+@@ -102,7 +106,8 @@
+         ...allowed
+     };
+     // Pricing that cannot be ordered is refused here.
+-    await checkOrder(request);
++    const { allowances } = await checkOrder(request);
++    await params.beforeSettlement?.(allowances.map(({ token, amount }) => ({ token, amount })));
+     return { kind: 'order', datatokenAddress, request };
+ }
+ /**

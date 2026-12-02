@@ -35,3 +35,6 @@ overrides:
   # GHSA-jpvv-r467-5p4w and GHSA-qv5m-9pm6-hqp3 in @hono/node-server <2.1.6, via
   # @modelcontextprotocol/node.
   "@hono/node-server": 2.1.6
+
+patchedDependencies:
+  '@deltadao/nautilus@2.0.0-beta.4': patches/nautilus-free-compute-orders.patch

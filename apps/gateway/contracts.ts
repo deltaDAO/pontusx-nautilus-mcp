@@ -264,6 +264,7 @@ export interface SecretStore {
 // Ocean -----------------------------------------------------------------------------------
 
 export interface SignerCallContext {
+  signal?: AbortSignal
   requestId: string
   onBehalfOf: { sub: string; username: string }
 }
@@ -279,7 +280,7 @@ export interface WalletSigner {
 
 export interface NautilusProvider {
   /** The wallet's nautilus instance (signer = SignerClient, credentials = WaltIdService: wallet-api2 with the access key). */
-  get(onBehalfOf?: { sub: string; username: string; requestId: string }): Promise<Nautilus>
+  get(onBehalfOf?: { sub: string; username: string; requestId: string; signal?: AbortSignal }): Promise<Nautilus>
   walletAddress(): Promise<string>
 }
 

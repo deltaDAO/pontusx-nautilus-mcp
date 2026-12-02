@@ -85,6 +85,7 @@ export const computeInputSchema = z.strictObject({
   datasetServiceId: serviceIdSchema.optional(),
   algorithmDid: didSchema,
   algorithmServiceId: serviceIdSchema.optional(),
+  free: z.boolean().optional().describe('Request the environment’s free compute service. Requires computeEnv and free dataset and algorithm services.'),
   computeEnv: z.string().trim().min(1).max(256).optional(),
   maxJobDurationSeconds: z.number().int().min(60).max(7 * 24 * 3600).optional(),
   /**

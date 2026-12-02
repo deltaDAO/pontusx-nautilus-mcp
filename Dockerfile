@@ -26,6 +26,7 @@ RUN corepack enable && corepack prepare pnpm@12.15.0 --activate
 
 # Dependencies first, for layer caching. pnpm-workspace.yaml carries the supply-chain
 # settings (minimumReleaseAge, trustPolicy, strictDepBuilds); they apply here as in CI.
+COPY patches ./patches
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     pnpm config set store-dir /pnpm/store && \

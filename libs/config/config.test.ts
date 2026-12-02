@@ -93,6 +93,11 @@ describe('signer config', () => {
     assert.deepEqual(config.SIGNER_ALLOWED_CLIENTS, ['nautilus-signer-caller'])
   })
 
+  it('passes the configured transaction policy path to the signer', () => {
+    const path = '/etc/nautilus/policy.json'
+    assert.equal(loadConfig(signerConfigSchema, signerEnv({ POLICY_FILE: path })).POLICY_FILE, path)
+  })
+
   it('refuses a local key in production', () => {
     invalid(() => loadConfig(signerConfigSchema, signerEnv({ KEY_BACKEND: 'local', LOCAL_PRIVATE_KEY: '0x01' })), 'KEY_BACKEND')
     const dev = loadConfig(signerConfigSchema, signerEnv({ NODE_ENV: 'development', KEY_BACKEND: 'local', LOCAL_PRIVATE_KEY: '0x01' }))
