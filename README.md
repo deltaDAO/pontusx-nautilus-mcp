@@ -276,9 +276,10 @@ only.
    transactions. The signer knows the Escrow v2 contracts of `@oceanprotocol/contracts` 3.2
    (the ones ocean.js 10 uses on OP Sepolia) and accepts both the v1 and the v2 `authorize`.
    It also keeps OP Sepolia's v1 escrows, which pontusx-node (on contracts 2.x) still quotes.
-   nautilus pays only the escrow it pins, though, so against pontusx-node on OP Sepolia set
-   `ESCROW_ADDRESS=0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02` (the v1 EnterpriseEscrow);
-   otherwise paid compute is refused before anything is spent. A `POLICY_FILE` that sets
+   nautilus pays only the escrow it pins, though, so `.env.example` sets
+   `ESCROW_ADDRESS=0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02` (the v1 EnterpriseEscrow) for
+   pontusx-node on OP Sepolia. Empty it once the node moves to contracts 3.x; a wrong pin
+   refuses paid compute before anything is spent. A `POLICY_FILE` that sets
    `escrows` replaces the defaults, so list every escrow there.
 3. `./init-secrets.sh && docker compose up -d --build`, then
    `docker compose run --rm gateway dist/apps/gateway/cli.js doctor`. `DDO store` must be
