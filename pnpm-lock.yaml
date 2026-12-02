@@ -169,7 +169,7 @@ overrides:
   '@hono/node-server': 2.1.6
 
 patchedDependencies:
-  '@deltadao/nautilus@2.0.0-beta.4': 8cfc718b56e1a2c31a828bfd6fb7845e4a4fbac54cc2f27f43521d4330483809
+  '@deltadao/nautilus@2.0.0-beta.4': 483babffbc7a6c7f2718109c438ee13ed0c0ad863a1c101232fcb4f3a6597292
 
 importers:
 
@@ -177,7 +177,7 @@ importers:
     dependencies:
       '@deltadao/nautilus':
         specifier: 2.0.0-beta.4
-        version: 2.0.0-beta.4(patch_hash=8cfc718b56e1a2c31a828bfd6fb7845e4a4fbac54cc2f27f43521d4330483809)(@oceanprotocol/lib@10.1.0(@oasisprotocol/sapphire-paratime@2.3.0)(supports-color@10.2.2)(typescript@5.9.3))(debug@4.4.3(supports-color@10.2.2))(ethers@6.17.0)(supports-color@10.2.2)
+        version: 2.0.0-beta.4(patch_hash=483babffbc7a6c7f2718109c438ee13ed0c0ad863a1c101232fcb4f3a6597292)(@oceanprotocol/lib@10.1.0(@oasisprotocol/sapphire-paratime@2.3.0)(supports-color@10.2.2)(typescript@5.9.3))(debug@4.4.3(supports-color@10.2.2))(ethers@6.17.0)(supports-color@10.2.2)
       '@modelcontextprotocol/express':
         specifier: 2.0.2
         version: 2.0.2(@modelcontextprotocol/server@2.4.0)(express@5.3.0(supports-color@10.2.2))
@@ -1772,7 +1772,7 @@ snapshots:
     dependencies:
       '@chainsafe/is-ip': 2.1.0
 
-  '@deltadao/nautilus@2.0.0-beta.4(patch_hash=8cfc718b56e1a2c31a828bfd6fb7845e4a4fbac54cc2f27f43521d4330483809)(@oceanprotocol/lib@10.1.0(@oasisprotocol/sapphire-paratime@2.3.0)(supports-color@10.2.2)(typescript@5.9.3))(debug@4.4.3(supports-color@10.2.2))(ethers@6.17.0)(supports-color@10.2.2)':
+  '@deltadao/nautilus@2.0.0-beta.4(patch_hash=483babffbc7a6c7f2718109c438ee13ed0c0ad863a1c101232fcb4f3a6597292)(@oceanprotocol/lib@10.1.0(@oasisprotocol/sapphire-paratime@2.3.0)(supports-color@10.2.2)(typescript@5.9.3))(debug@4.4.3(supports-color@10.2.2))(ethers@6.17.0)(supports-color@10.2.2)':
     dependencies:
       '@oceanprotocol/ddo-js': 1.1.0(supports-color@10.2.2)
       '@oceanprotocol/lib': 10.1.0(@oasisprotocol/sapphire-paratime@2.3.0)(supports-color@10.2.2)(typescript@5.9.3)

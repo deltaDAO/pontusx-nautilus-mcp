@@ -145,3 +145,73 @@ diff --git a/_esm/utils/order.js b/_esm/utils/order.js
      return startOrder(datatoken, pricing.datatokenAddress, orderParams);
  }
  /**
+diff --git a/_esm/access/index.js b/_esm/access/index.js
+--- a/_esm/access/index.js
++++ b/_esm/access/index.js
+@@ -89,6 +89,7 @@
+         assetName: asset.credentialSubject?.metadata?.name,
+         service: { id: service.id, timeout: service.timeout, name: service.name },
+         orderOnLookupFailure: config.orderOnLookupFailure,
++        beforeSettlement: config.beforeSettlement,
+         maxProviderFee: config.maxProviderFee,
+         confirmProviderFees: config.confirmProviderFees,
+         logger
+diff --git a/_types/@types/Access.d.ts b/_types/@types/Access.d.ts
+--- a/_types/@types/Access.d.ts
++++ b/_types/@types/Access.d.ts
+@@ -12,6 +12,8 @@
+  */
+ export interface AccessConfig extends ProviderFeeLimits {
+     assetDid: string;
++    /** Checks all planned token charges, in base units, before the first transaction. */
++    beforeSettlement?: (charges: { token: string; amount: bigint }[]) => Promise<void>;
+     /** Defaults to the asset's first `access` service. */
+     serviceId?: string;
+     fileIndex?: number;
+diff --git a/_esm/access/settlement.js b/_esm/access/settlement.js
+--- a/_esm/access/settlement.js
++++ b/_esm/access/settlement.js
+@@ -44,12 +44,14 @@
+     const previous = await reusableOrder(params, quote, operation);
+     // An order in force and no new fee needed: reuse the transaction as it stands. Nothing
+     // is sent, so no fee is checked or asked for, whatever the node quoted.
+-    if (previous && !previous.feeDue)
++    if (previous && !previous.feeDue) {
++        await params.beforeSettlement?.([]);
+         return {
+             kind: 'reused',
+             datatokenAddress,
+             transferTxId: previous.transferTxId
+         };
++    }
+     // Both remaining paths send the fee to the datatoken, which checks it first: refuse
+     // one it would reject here, once. `order()` and `reuseOrder()` check again for their
+     // direct callers, and approve what the fee pulls together with the rest of the order.
+@@ -75,7 +77,8 @@
+         confirmProviderFees: undefined
+     };
+     // An order in force but a new fee period: extend it rather than buying again.
+-    if (previous)
++    if (previous) {
++        await params.beforeSettlement?.(fee ? [fee] : []);
+         return {
+             kind: 'reuse',
+             datatokenAddress,
+@@ -88,6 +91,7 @@
+                 ...allowed
+             }
+         };
++    }
+     const { pricing, price } = await quote();
+     const request = {
+         signer,
+@@ -102,7 +106,8 @@
+         ...allowed
+     };
+     // Pricing that cannot be ordered is refused here.
+-    await checkOrder(request);
++    const { allowances } = await checkOrder(request);
++    await params.beforeSettlement?.(allowances.map(({ token, amount }) => ({ token, amount })));
+     return { kind: 'order', datatokenAddress, request };
+ }
+ /**
