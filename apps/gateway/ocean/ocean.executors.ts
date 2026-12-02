@@ -132,6 +132,8 @@ export class OceanExecutors {
     const nautilus = await this.instance(ctx)
     const wallet = await this.nautilus.walletAddress()
 
+    await this.nautilus.preflightDdoSigning(wallet, ctx.signal)
+
     let file: UrlFileObject
     let share: { rowId: string; shareId: string; secretId: string } | undefined
     if ('nextcloudPath' in input.file) {

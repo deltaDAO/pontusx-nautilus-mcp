@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { resolveDdoVerificationKey } from './ddo-signing.js'
+import { calculateJwkThumbprint } from 'jose'
+import { assertDdoSigningKey, resolveDdoVerificationKey } from './ddo-signing.js'
 
 test('resolves only the exact assertion key of the SSI issuer', async (t) => {
   const issuer = 'did:web:org.example:wallet'
@@ -32,4 +33,28 @@ test('resolves encoded ports and dotted path segments while matching the issuer 
     assert.equal(await resolveDdoVerificationKey(invalid), undefined)
   }
   assert.equal(lookup.mock.callCount(), 2)
+})
+
+test('preflight checks the selected wallet key against the issuer’s assertion methods', async (t) => {
+  const issuer = 'did:web:org.example'
+  const kid = issuer + '#ddo'
+  const jwk = { kty: 'RSA', n: 'sXch', e: 'AQAB', kid: 'wallet-key' }
+  const doc = { id: issuer, assertionMethod: [kid], verificationMethod: [{ id: kid, controller: issuer, publicKeyJwk: jwk }] }
+  t.mock.method(globalThis, 'fetch', async () => Response.json(doc))
+  for (const keyId of [kid, 'ddo', '#ddo', jwk.kid, await calculateJwkThumbprint(jwk)]) {
+    await assertDdoSigningKey(issuer, keyId)
+  }
+  await assert.rejects(() => assertDdoSigningKey(issuer, 'another-key'), /not an assertion method/)
+  jwk.kid = 'did:web:other.example#ddo'
+  await assert.rejects(() => assertDdoSigningKey(issuer, jwk.kid), /not an assertion method/)
+  jwk.kid = 'wallet-key'
+  const modulus = jwk.n
+  jwk.n = ''
+  await assert.rejects(() => assertDdoSigningKey(issuer, 'ddo'), /not an assertion method/)
+  jwk.n = modulus
+  doc.verificationMethod[0].controller = 'did:web:other.example'
+  await assert.rejects(() => assertDdoSigningKey(issuer, 'ddo'), /not an assertion method/)
+  doc.verificationMethod[0].controller = issuer
+  doc.assertionMethod = []
+  await assert.rejects(() => assertDdoSigningKey(issuer, jwk.kid), /not an assertion method/)
 })
