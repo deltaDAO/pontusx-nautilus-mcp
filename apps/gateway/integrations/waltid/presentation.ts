@@ -22,6 +22,8 @@ export interface PresentationPolicy {
   trustedVerifiers: readonly string[]
   /** `ALLOW_INSECURE_HTTP`: accept http:// verifier URLs (development only). */
   allowInsecure: boolean
+  /** `GAIAX_TRUSTED_ISSUERS`: matches from these issuers are preferred (see `rankMatches`). */
+  trustedIssuers: readonly string[]
 }
 
 /** One presentation the wallet was asked to submit, recorded before it is submitted. */
@@ -79,6 +81,11 @@ function queryIds(dcql: DcqlQuery | undefined): string[] {
  * nautilus's default choice, unchanged: for every required combination, the first option
  * the wallet holds credentials for, and the first match of each of its queries. When the
  * preview names no requirements, the node's DCQL query gives them.
+ *
+ * A copy of the private `defaultSelection` in nautilus 2.0.0-beta.4
+ * (`src/identity/WalletApi2Provider.ts`): nautilus calls it only when no
+ * `onSelectCredentials` is given, and the gateway needs that hook. Compare it again on every
+ * nautilus upgrade, until nautilus exports it.
  */
 export function defaultSelection(
   preview: WalletApi2Preview,
@@ -103,10 +110,74 @@ export function defaultSelection(
   return missing.length ? { missing } : { selection }
 }
 
+type Json = Record<string, unknown>
+
+const isObject = (value: unknown): value is Json => !!value && typeof value === 'object' && !Array.isArray(value)
+
+/** A VC date (`validUntil`, `expirationDate`, ...) or JWT epoch seconds (`exp`, `nbf`) in ms. */
+function timeOf(value: unknown, epochSeconds = false): number | undefined {
+  if (epochSeconds) return typeof value === 'number' && Number.isFinite(value) ? value * 1000 : undefined
+  if (typeof value !== 'string') return undefined
+  const time = Date.parse(value)
+  return Number.isNaN(time) ? undefined : time
+}
+
+/**
+ * Whether the credential is outside its validity period now, as far as its data says. The
+ * VC's own fields (`validFrom`/`issuanceDate`, `validUntil`/`expirationDate`) and JWT claims
+ * (`nbf`, `exp`, with the VC under `vc`) are both read. Unknown validity counts as valid: the
+ * verifier checks it anyway (`expiration`, `not_before`).
+ */
+export function outsideValidity(credentialData: unknown, now = Date.now()): boolean {
+  if (!isObject(credentialData)) return false
+  const vc = isObject(credentialData.vc) ? credentialData.vc : credentialData
+  const until = [
+    timeOf(vc.validUntil),
+    timeOf(vc.expirationDate),
+    timeOf(credentialData.exp, true)
+  ].filter((time): time is number => time !== undefined)
+  const from = [
+    timeOf(vc.validFrom),
+    timeOf(vc.issuanceDate),
+    timeOf(credentialData.nbf, true)
+  ].filter((time): time is number => time !== undefined)
+  return until.some((time) => time <= now) || from.some((time) => time > now)
+}
+
+/** Issuer trust: the issuer DID must be listed exactly (no prefix or host matching). */
+export function issuerTrusted(issuer: string | undefined, trustedIssuers: readonly string[]): boolean {
+  return !!issuer && trustedIssuers.includes(issuer)
+}
+
+/**
+ * The wallet's matches of each query, best first, so the first-match choice picks a
+ * credential the verifier will accept: valid now before outside its validity, then (when
+ * `GAIAX_TRUSTED_ISSUERS` is set) a trusted issuer before any other. Nothing is dropped:
+ * which credentials may be presented at all is the access key's scope, and the verifier
+ * decides whether to accept them. The order within a rank stays the wallet's.
+ */
+export function rankMatches(
+  matches: Record<string, WalletApi2CredentialOption[]>,
+  trustedIssuers: readonly string[],
+  now = Date.now()
+): Record<string, WalletApi2CredentialOption[]> {
+  const rank = (option: WalletApi2CredentialOption) =>
+    (outsideValidity(option.credentialData, now) ? 2 : 0) +
+    (trustedIssuers.length && !issuerTrusted(option.issuer, trustedIssuers) ? 1 : 0)
+  const ranked: Record<string, WalletApi2CredentialOption[]> = Object.create(null)
+  for (const [queryId, options] of Object.entries(matches))
+    ranked[queryId] = options
+      .map((option, index) => ({ option, index, rank: rank(option) }))
+      .sort((a, b) => a.rank - b.rank || a.index - b.index)
+      .map(({ option }) => option)
+  return ranked
+}
+
 /**
  * The `onSelectCredentials` of the gateway's provider. After nautilus's own checks of the
  * preview, it requires the `response_uri` (where the credentials are posted) to be on
- * `TRUSTED_VERIFIERS`, takes nautilus's default choice and records the attempt in the
+ * `TRUSTED_VERIFIERS`, takes nautilus's default choice over the ranked matches
+ * (`rankMatches`) and records the attempt in the
  * current `presentationScope` before anything is submitted. Throwing makes nautilus decline
  * the request at the wallet.
  */
@@ -120,7 +191,7 @@ export async function selectCredentials(
   if (!preview.responseUri) deny('The presentation request names no response_uri, so its destination cannot be checked.')
   const destination = checkUrl('response_uri', preview.responseUri, policy.trustedVerifiers, policy.allowInsecure)
 
-  const chosen = defaultSelection(preview, matches, context.challenge.dcql)
+  const chosen = defaultSelection(preview, rankMatches(matches, policy.trustedIssuers), context.challenge.dcql)
   if ('missing' in chosen)
     throw new CredentialPresentationError(
       `The access key has no credentials for ${chosen.missing

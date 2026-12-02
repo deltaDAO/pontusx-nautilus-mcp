@@ -51,6 +51,7 @@ class TestIntegration extends WaltIdIntegration {
       {
         TRUSTED_NODES: ['https://node.example.com'],
         TRUSTED_VERIFIERS: ['verifier.example.com'],
+        GAIAX_TRUSTED_ISSUERS: [],
         ALLOW_INSECURE_HTTP: false,
         PONTUSX_WALLET_URL: 'https://wallet.example.com',
         PONTUSX_ACCESS_KEY_FILE: '/run/secrets/pontusx-access-key',
@@ -239,6 +240,7 @@ class RealClientIntegration extends WaltIdIntegration {
       {
         TRUSTED_NODES: ['https://node.example.com'],
         TRUSTED_VERIFIERS: ['verifier.example.com'],
+        GAIAX_TRUSTED_ISSUERS: [],
         ALLOW_INSECURE_HTTP: false,
         PONTUSX_WALLET_URL: 'https://wallet.example.com',
         ...config

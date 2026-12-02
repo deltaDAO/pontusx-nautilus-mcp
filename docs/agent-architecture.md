@@ -320,8 +320,10 @@ and a CSRF token, and loads no third-party JavaScript.
     `request_uri`, the verifier host the node announces and the `response_uri` are on
     `TRUSTED_VERIFIERS`. nautilus also checks the request against the node's announced
     verifier, its DCQL queries and `transaction_data`.
-  - Only credentials in the key's scope can be presented; nautilus's default choice picks
-    the first that satisfies each requirement. The verifier checks expiry and issuer.
+  - Only credentials in the key's scope can be presented. nautilus's default choice picks
+    the first match that satisfies each requirement, after the gateway ranks the matches:
+    valid now before expired or not yet valid, then issuers on `GAIAX_TRUSTED_ISSUERS`
+    before others. Nothing is dropped; the verifier checks expiry and issuer.
   - Every presentation and refusal is audited with the credential ids and the verifier.
 - The `gaiaX` publish preset writes an `SSIpolicyV2` entry: each `GAIAX_CREDENTIAL_TYPES`
   type as a `jwt_vc_json` DCQL query with `allowed_issuer` = `GAIAX_TRUSTED_ISSUERS`, the

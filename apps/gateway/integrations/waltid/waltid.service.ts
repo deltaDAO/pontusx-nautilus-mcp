@@ -70,10 +70,13 @@ export class WaltIdIntegration implements WaltIdService, OnModuleDestroy {
     this.policy = {
       trustedNodes: config.TRUSTED_NODES,
       trustedVerifiers: config.TRUSTED_VERIFIERS,
-      allowInsecure: config.ALLOW_INSECURE_HTTP
+      allowInsecure: config.ALLOW_INSECURE_HTTP,
+      trustedIssuers: config.GAIAX_TRUSTED_ISSUERS
     }
-    // Belt and braces: the output guard also redacts every pxk_ value by its shape.
-    registry.register(config.PONTUSX_ACCESS_KEY)
+    // An inline key is also redacted as an exact value. A key from PONTUSX_ACCESS_KEY_FILE
+    // is never read here (nautilus reads it, and again after a rotation), so for it the
+    // output guard's pxk_ shape rule is the only redaction. nautilus itself never logs it.
+    if (config.PONTUSX_ACCESS_KEY) registry.register(config.PONTUSX_ACCESS_KEY)
   }
 
   // #region provider
@@ -112,17 +115,8 @@ export class WaltIdIntegration implements WaltIdService, OnModuleDestroy {
       // Before nautilus opens a session at the node: an untrusted node gets no session and no token.
       prepare: async (context) => {
         if (!nodeTrusted(context.node.nodeUri, this.policy.trustedNodes)) {
-          const call = this.signer.currentCallContext()
           const reason = `The node ${context.node.nodeUri} is not a trusted node (TRUSTED_NODES); no credentials are presented for it.`
-          await this.audit.record({
-            action: 'credential.presented',
-            outcome: 'denied',
-            principal: call ? { sub: call.onBehalfOf.sub, username: call.onBehalfOf.username, clientId: 'worker' } : undefined,
-            requestId: call?.requestId,
-            did: context.asset.id,
-            args: { serviceId: context.serviceId, nodeUrl: context.node.nodeUri },
-            detail: reason
-          })
+          await this.audit.record({ ...this.auditBase(context), detail: reason })
           throw new CredentialPresentationError(reason, undefined, 'request-invalid')
         }
         const inner = await this.provider()
@@ -132,17 +126,24 @@ export class WaltIdIntegration implements WaltIdService, OnModuleDestroy {
     }
   }
 
-  private async present(challenge: CredentialChallenge): Promise<void> {
-    // The job this presentation belongs to: the signer client tracks it per async flow.
+  /**
+   * The `credential.presented` record of one presentation, as `denied` until it says
+   * otherwise, for the job the signer client tracks in this async flow.
+   */
+  private auditBase(target: Pick<CredentialChallenge, 'asset' | 'serviceId' | 'node'>): AuditFields {
     const call = this.signer.currentCallContext()
-    const base: AuditFields = {
+    return {
       action: 'credential.presented',
       outcome: 'denied',
       principal: call ? { sub: call.onBehalfOf.sub, username: call.onBehalfOf.username, clientId: 'worker' } : undefined,
       requestId: call?.requestId,
-      did: challenge.asset.id,
-      args: { serviceId: challenge.serviceId, nodeUrl: challenge.node.nodeUri }
+      did: target.asset.id,
+      args: { serviceId: target.serviceId, nodeUrl: target.node.nodeUri }
     }
+  }
+
+  private async present(challenge: CredentialChallenge): Promise<void> {
+    const base = this.auditBase(challenge)
 
     let verifier: string
     try {

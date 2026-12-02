@@ -10,9 +10,11 @@ import {
   actorFor,
   defaultSelection,
   guardChallenge,
+  outsideValidity,
   type PresentationContext,
   type PresentationPolicy,
   presentationScope,
+  rankMatches,
   selectCredentials
 } from './presentation.js'
 import { challengeFor, previewFor, request } from './test-fixtures.js'
@@ -20,7 +22,8 @@ import { challengeFor, previewFor, request } from './test-fixtures.js'
 const policy: PresentationPolicy = {
   trustedNodes: ['https://node.example.com'],
   trustedVerifiers: ['verifier.example.com'],
-  allowInsecure: false
+  allowInsecure: false,
+  trustedIssuers: ['did:web:issuer.example.com']
 }
 
 const option = (queryId: string, credentialId: string): WalletApi2CredentialOption => ({ queryId, credentialId })
@@ -87,6 +90,62 @@ describe('defaultSelection', () => {
   })
 })
 
+describe('outsideValidity', () => {
+  const now = Date.parse('2026-12-02T12:00:00Z')
+
+  it('reads the VC dates and the JWT claims', () => {
+    assert.equal(outsideValidity({ validUntil: '2026-12-01T00:00:00Z' }, now), true)
+    assert.equal(outsideValidity({ expirationDate: '2026-12-01T00:00:00Z' }, now), true)
+    assert.equal(outsideValidity({ validFrom: '2026-12-03T00:00:00Z' }, now), true)
+    assert.equal(outsideValidity({ issuanceDate: '2026-12-03T00:00:00Z' }, now), true)
+    assert.equal(outsideValidity({ exp: now / 1000 - 1 }, now), true)
+    assert.equal(outsideValidity({ nbf: now / 1000 + 60 }, now), true)
+    assert.equal(outsideValidity({ vc: { validUntil: '2026-12-01T00:00:00Z' } }, now), true)
+    assert.equal(outsideValidity({ validFrom: '2026-01-01T00:00:00Z', validUntil: '2027-01-01T00:00:00Z' }, now), false)
+  })
+
+  it('counts unknown validity as valid', () => {
+    for (const data of [undefined, null, 'jwt', [], {}, { validUntil: 'soon' }, { exp: '1' }])
+      assert.equal(outsideValidity(data, now), false, JSON.stringify(data))
+  })
+})
+
+describe('rankMatches', () => {
+  const now = Date.parse('2026-12-02T12:00:00Z')
+  const trusted = 'did:web:issuer.example.com'
+  const expired = { validUntil: '2026-01-01T00:00:00Z' }
+  const ids = (ranked: Record<string, WalletApi2CredentialOption[]>, queryId = 'a') => ranked[queryId].map((o) => o.credentialId)
+
+  it('puts valid credentials of trusted issuers first and keeps the wallet order within a rank', () => {
+    const matches = {
+      a: [
+        { ...option('a', 'expired-trusted'), issuer: trusted, credentialData: expired },
+        { ...option('a', 'valid-other'), issuer: 'did:web:other.example.com' },
+        { ...option('a', 'valid-trusted-1'), issuer: trusted },
+        { ...option('a', 'expired-other'), issuer: 'did:web:other.example.com', credentialData: expired },
+        { ...option('a', 'valid-trusted-2'), issuer: trusted }
+      ]
+    }
+    assert.deepEqual(ids(rankMatches(matches, [trusted], now)), [
+      'valid-trusted-1',
+      'valid-trusted-2',
+      'valid-other',
+      'expired-trusted',
+      'expired-other'
+    ])
+  })
+
+  it('ignores issuers when none are trusted, and drops nothing', () => {
+    const matches = {
+      a: [{ ...option('a', 'expired'), credentialData: expired }, { ...option('a', 'other'), issuer: 'did:web:x' }],
+      b: [option('b', 'only')]
+    }
+    const ranked = rankMatches(matches, [], now)
+    assert.deepEqual(ids(ranked), ['other', 'expired'])
+    assert.deepEqual(ids(ranked, 'b'), ['only'])
+  })
+})
+
 describe('selectCredentials', () => {
   const matches = { legal_person: [option('legal_person', 'cred-1')] }
   const run = (preview: WalletApi2Preview, context: PresentationContext = { challenge: challengeFor(), attempts: [] }) =>
@@ -99,6 +158,19 @@ describe('selectCredentials', () => {
     assert.deepEqual(context.attempts, [
       { credentialIds: ['cred-1'], verifier: 'verifier.example.com', holderDid: 'did:web:org.example.com' }
     ])
+  })
+
+  it('picks a valid credential of a trusted issuer over the first match', async () => {
+    const ranked = {
+      legal_person: [
+        { ...option('legal_person', 'cred-expired'), issuer: 'did:web:issuer.example.com', credentialData: { exp: 1 } },
+        { ...option('legal_person', 'cred-renewed'), issuer: 'did:web:issuer.example.com' }
+      ]
+    }
+    const context: PresentationContext = { challenge: challengeFor(), attempts: [] }
+    const selection = await presentationScope.run(context, () => selectCredentials(ranked, previewFor(), policy))
+    assert.deepEqual({ ...selection }, { legal_person: ['cred-renewed'] })
+    assert.deepEqual(context.attempts[0].credentialIds, ['cred-renewed'])
   })
 
   it('refuses a response_uri off TRUSTED_VERIFIERS, without recording an attempt', async () => {
