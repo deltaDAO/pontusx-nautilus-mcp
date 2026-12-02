@@ -109,10 +109,10 @@ Agent host ──OAuth 2.1 (customer Keycloak)──▶ gateway  (apps/gateway, 
 
 | Component | What it does | Runs as |
 | --- | --- | --- |
-| `apps/gateway` | MCP endpoint, OAuth resource server, web pages, queue workers. Holds **no** signing credential. | Deployment + HPA + PDB, the only Ingress |
+| `apps/gateway` | MCP endpoint, OAuth resource server, web pages, queue workers. Holds the scoped wallet access key. Chain signing stays in the signer service. | Deployment + HPA + PDB, the only Ingress |
 | `apps/signer` | `/api/v1` signer (signer-server compatible). Enforces the transaction policy (contracts, selectors, value and daily caps, message templates), authorises callers by `azp`, mTLS only. | Deployment, `replicas: 1`, `strategy: Recreate`, ClusterIP |
 | OpenBao | Holds the wallet key inside the secp256k1 plugin; KV v2 for the gateway's secrets. | Existing instance or the bundled official chart (HA Raft, 3 replicas) |
-| Wallet UI API gateway | The organisation's wallet UI (deltaDAO/pontusx-wallet-ui) serves `/api/gateway`. It exchanges the access key for 10-minute DPoP-bound tokens and lets those reach only the account, wallet list and presentation routes of wallet-api2. | Run by the wallet operator, not by this chart |
+| Wallet UI API gateway | The organisation's wallet UI (deltaDAO/pontusx-wallet-ui) serves `/api/gateway`. It exchanges the access key for 10-minute DPoP-bound tokens and lets those reach only the account, wallet list, presentation and scoped DDO-signing routes of wallet-api2. | Run by the wallet operator, not by this chart |
 | Postgres | Jobs, secret metadata, shares, the audit log. Roles `nautilus_app`, `audit_writer` (INSERT only), `audit_reader`. | External, or an optional CloudNativePG cluster |
 
 Both apps come from **one image** (`Dockerfile`): the gateway is the default command, the
@@ -314,12 +314,16 @@ has no rights; turn on only these:
 - **Answer requests that are not bound to a consumer address**, only when agents buy Gaia-X
   gated assets: today's nodes send Gaia-X (`jwt_vc_json`) requests without that binding. Turn
   it off once the nodes send bound requests.
-- Not **Sign DDOs**: the gateway signs DDOs with the organisation wallet through the signer.
+- Enable both **Sign DDOs** (`sign_ddo`) and **Present as the organisation** for publish and
+  edit. The organisation wallet signs as its `did:web` issuer after the chain signer supplies
+  the publisher's address proof.
 - An **IP allowlist** with the cluster's egress addresses, and an expiry.
 
-The wallet UI shows the key once. Store it in the Secret straight away. To rotate, rotate the
-key with an overlap and update the Secret: nautilus reads the mounted file again when the
-gateway refuses the old key, so no restart is needed. The gateway names the Keycloak user of
+The wallet UI shows the key once. Store it in the Secret straight away. Before upgrading a
+deployment that uses a presentation-only key, issue a replacement with the rights above. Update
+the mounted Secret before rollout (for Compose, update `PONTUSX_ACCESS_KEY` in `.env` and
+rerun `init-secrets.sh`). Keep the old key valid during the switch, then revoke it once
+the upgraded gateway uses the replacement. The gateway names the Keycloak user of
 each job (`sub`) to the wallet as `X-Access-Key-Actor`, so the key's activity on the wallet UI
 shows who caused a presentation; the wallet records it as claimed, not verified. The
 gateway's `/admin/credentials` page and the `list_credentials` tool show the key's scope; the
@@ -413,9 +417,9 @@ pnpm cli doctor                                                   # local build
 
 ## DDO storage (IPFS or your own S3)
 
-Every publish needs a place for the DDO. In nautilus v2 the gateway signs the DDO as a
-credential (through the signer), has the ocean-node encrypt it into an envelope, and stores
-that envelope in a **remote store**. On chain, `setMetaData` records only a node-encrypted
+Every publish needs a place for the DDO. The chain signer supplies the publisher's address
+proof, and the organisation SSI wallet signs the DDO as a credential. The ocean-node encrypts
+the credential into an envelope that the gateway uploads to a **remote store**. On chain, `setMetaData` records only a node-encrypted
 pointer to it and its sha256. The ocean-node's indexer later fetches the envelope from the
 store; an asset whose envelope the node cannot fetch never appears in search.
 
@@ -556,7 +560,7 @@ before running.
 | Only the gateway reaches the signer | NetworkPolicy (ingress from gateway pods only) **and** mTLS (client certificate) **and** Keycloak client credentials checked by `azp` + audience | Other pods or a stolen token alone |
 | What the signer will sign | The signer's transaction policy (contracts, selectors, caps, message templates) | A compromised gateway signing arbitrary transactions or messages |
 | Gateway → OpenBao | NetworkPolicy allows TCP 8200 (the gateway needs KV); it **cannot** filter paths, so the path restriction is the OpenBao policy. Put KV on a separate OpenBao instance to make the network layer sufficient on its own. | – |
-| Gateway → wallet only with an access key, through the wallet UI's API gateway | The key's scope (one wallet, `present` only, listed credentials, optional IP allowlist and expiry) is enforced by wallet-api2; the API gateway lets tokens reach only the account, wallet list and presentation routes; the gateway itself presents only for `TRUSTED_NODES` and to `TRUSTED_VERIFIERS` | Key export, credential export or import, presenting credentials outside the key's scope |
+| Gateway → wallet only with an access key, through the wallet UI's API gateway | The key's scope (one wallet, `present` for listed credentials, `sign_ddo` with organisation identity, optional IP allowlist and expiry) is enforced by wallet-api2; the API gateway lets tokens reach only the account, wallet list, presentation and scoped DDO-signing routes; the gateway itself presents only for `TRUSTED_NODES` and to `TRUSTED_VERIFIERS` | Key export, credential export or import, presenting credentials outside the key's scope |
 | Default deny | NetworkPolicy for every pod of the release; egress to DNS, Postgres, OpenBao and the internet (443, private ranges excluded) only where needed | Lateral movement |
 | Pod hardening | Restricted PSS settings: non-root, read-only root filesystem, `seccompProfile: RuntimeDefault`, all capabilities dropped, no ServiceAccount token except a projected OpenBao-audience token | Container escape surface |
 | Audit integrity | INSERT-only DB role, append-only trigger, hash chain, anchors in OpenBao KV (no delete for the gateway) and its audit devices | Silent history changes |
