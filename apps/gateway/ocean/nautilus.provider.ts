@@ -25,6 +25,7 @@ import {
   WALTID,
   type WaltIdService
 } from '../contracts.js'
+import { actorFor } from '../integrations/waltid/presentation.js'
 import type { SignerClient } from '../signer/signer-client.js'
 import { resolveDdoVerificationKey } from './ddo-signing.js'
 import { createRemoteStore } from './remote-store.js'
@@ -63,6 +64,7 @@ export class NautilusService implements NautilusProvider {
       organization: c.PONTUSX_ORGANIZATION,
       allowInsecureTransport: c.ALLOW_INSECURE_HTTP,
       signer: this.signer,
+      actor: () => actorFor(this.signer.currentCallContext()?.onBehalfOf.sub),
       resolveVerificationKey: resolveDdoVerificationKey
     })
   }
