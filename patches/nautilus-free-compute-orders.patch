@@ -1,7 +1,7 @@
 diff --git a/_esm/compute/index.js b/_esm/compute/index.js
 --- a/_esm/compute/index.js
 +++ b/_esm/compute/index.js
-@@ -146,11 +146,42 @@
+@@ -146,11 +146,45 @@
      if (!environment.free)
          throw new Error(`Compute environment ${environment.id} does not offer free jobs. Use compute() instead, or pick an environment whose 'free' options are set.`);
      const policyServer = await resolvePolicies(node, inputs, consumerAddress, context.policySessions ?? new PolicySessionResolver({ logger }));
@@ -10,9 +10,10 @@ diff --git a/_esm/compute/index.js b/_esm/compute/index.js
 +    const resources = resolveResources(environment, config.resources, true);
 +    let orders = {};
 +    if (config.orderFreeInputs) {
++        config.signal?.throwIfAborted();
 +        const initializeResults = await initializeWithValidProviderFee(() => node.initializeCompute({
 +            datasets, algorithm, resources, computeEnv: environment.id, consumerAddress,
-+            validUntil: environment.free.maxJobDuration, policyServer,
++            validUntil: environment.free.maxJobDuration, policyServer, signal: config.signal,
 +            output: config.output, queueMaxWaitTime: config.queueMaxWaitTime
 +        }), (result) => inputs.map((input) => {
 +            const initialized = matchInitializeResult(result, input, datatokenFor(input));
@@ -32,11 +33,13 @@ diff --git a/_esm/compute/index.js b/_esm/compute/index.js
 +            if (pricing.schema !== 'free' || BigInt(pricing.publishMarketFee.publishMarketFeeAmount) !== 0n)
 +                throw new Error('Free compute requires a free service with zero publishing fees');
 +        }
-+        orders = await sendOrders(settlements);
++        orders = await sendOrders(settlements, config.signal);
 +        for (const asset of [...datasets, algorithm])
 +            asset.transferTxId = orders[orderKey(asset.documentId, asset.serviceId)];
 +    }
++    config.signal?.throwIfAborted();
      const jobs = await node.freeComputeStart({
++        signal: config.signal,
          computeEnv: environment.id,
 -        datasets: inputs.filter((input) => !input.isAlgorithm).map(toComputeAsset),
 -        algorithm: toComputeAlgorithm(inputs.find((input) => input.isAlgorithm)),
@@ -47,7 +50,7 @@ diff --git a/_esm/compute/index.js b/_esm/compute/index.js
          metadata: config.metadata,
          additionalViewers: config.additionalViewers,
          output: config.output,
-@@ -158,7 +189,7 @@
+@@ -158,7 +192,7 @@
          queueMaxWaitTime: config.queueMaxWaitTime,
          outputBucketId: config.outputBucketId
      });
@@ -56,7 +59,7 @@ diff --git a/_esm/compute/index.js b/_esm/compute/index.js
  }
  // #region inputs
  async function resolveInputs(node, config) {
-@@ -427,6 +458,10 @@
+@@ -427,6 +461,10 @@
              serviceIndex: getServiceIndex(input.asset, input.serviceId),
              initialized,
              consumer,
@@ -67,6 +70,19 @@ diff --git a/_esm/compute/index.js b/_esm/compute/index.js
              maxProviderFee: ceilingFor([fees[index]]),
              logger
          });
+@@ -435,9 +473,11 @@
+     return settlements;
+ }
+ /** Sends the planned orders, one after the other, and returns the transfer ids. */
+-async function sendOrders(settlements) {
++async function sendOrders(settlements, signal) {
+     const orders = {};
+     for (const { key, plan } of settlements) {
++        signal?.throwIfAborted();
++        if (signal && plan.request) plan.request.signal = signal;
+         const { transferTxId } = await sendSettlement(plan);
+         // Keyed by DID *and* service: one asset can back two inputs (the algorithm doubling
+         // as a dataset, or a DID listed twice with different services), and a DID-only key
 diff --git a/_types/@types/Compute.d.ts b/_types/@types/Compute.d.ts
 --- a/_types/@types/Compute.d.ts
 +++ b/_types/@types/Compute.d.ts
@@ -75,7 +91,7 @@ diff --git a/_types/@types/Compute.d.ts b/_types/@types/Compute.d.ts
   * `free` configuration, and its access list may restrict who can use it.
   */
 -export type FreeComputeConfig = Omit<ComputeConfig, 'paymentToken' | 'maxJobDuration' | keyof ProviderFeeLimits | keyof EscrowPaymentLimits>;
-+export type FreeComputeConfig = Omit<ComputeConfig, 'paymentToken' | 'maxJobDuration' | keyof ProviderFeeLimits | keyof EscrowPaymentLimits> & { orderFreeInputs?: boolean };
++export type FreeComputeConfig = Omit<ComputeConfig, 'paymentToken' | 'maxJobDuration' | keyof ProviderFeeLimits | keyof EscrowPaymentLimits> & { orderFreeInputs?: boolean; signal?: AbortSignal };
  export interface ComputeStatusConfig {
      /**
       * The job's `<environmentHash>-<jobId>` id, as `compute()` and `freeCompute()` return
@@ -103,3 +119,29 @@ diff --git a/_types/Nautilus/Nautilus.d.ts b/_types/Nautilus/Nautilus.d.ts
      /**
       * The status of a job, or `undefined` when the node does not know it.
       *
+diff --git a/_esm/utils/order.js b/_esm/utils/order.js
+--- a/_esm/utils/order.js
++++ b/_esm/utils/order.js
+@@ -69,6 +69,7 @@
+             what: 'provider fee'
+         });
+     const datatoken = new Datatoken(params.signer, params.config.chainId, params.config);
++    params.signal?.throwIfAborted();
+     const response = await datatoken.reuseOrder(params.datatokenAddress, params.validOrderTx, params.providerFees);
+     const receipt = await confirm('reuseOrder', response, params.signer, params.datatokenAddress);
+     return { transferTxId: receipt.hash, reused: true };
+@@ -310,12 +311,14 @@
+ }
+ async function orderFree(request) {
+     const { signer, pricing, route, payer, datatoken, orderParams } = request;
++    request.signal?.throwIfAborted();
+     if (route.atomic) {
+         const receipt = await confirm('buyFromDispenserAndOrder', await datatoken.buyFromDispenserAndOrder(pricing.datatokenAddress, orderParams, route.dispenserAddress), signer, pricing.datatokenAddress);
+         return { transferTxId: receipt.hash, reused: false };
+     }
+     const dispenser = new Dispenser(route.dispenserAddress, signer, request.config.chainId, request.config);
+     await confirm('dispense', await dispenser.dispense(pricing.datatokenAddress, '1', payer), signer, route.dispenserAddress);
++    request.signal?.throwIfAborted();
+     return startOrder(datatoken, pricing.datatokenAddress, orderParams);
+ }
+ /**
