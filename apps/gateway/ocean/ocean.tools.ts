@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { Inject, Injectable } from '@nestjs/common'
 import {
   getCredentials,
@@ -66,6 +67,22 @@ import {
   type SetPriceInput,
   setPriceInputSchema
 } from './ocean.schemas.js'
+
+/** One active job per caller, resolved pair of services and approved compute terms. */
+export function computeJobKey(
+  sub: string,
+  input: ComputeInput,
+  dataset: ServicePrice,
+  algorithm: ServicePrice,
+  nodeBudget: bigint
+): string {
+  const identity = [
+    sub, input.datasetDid, dataset.serviceId, input.algorithmDid, algorithm.serviceId,
+    input.free ?? false, input.computeEnv, input.maxJobDurationSeconds, input.maxNodeFees,
+    dataset.amount.toString(), algorithm.amount.toString(), nodeBudget.toString()
+  ]
+  return `compute:${createHash('sha256').update(JSON.stringify(identity)).digest('hex')}`
+}
 
 /** Untrusted DDO text is cut, so a hostile description cannot flood the agent's context. */
 const clip = (value: unknown, max = 2_000) =>
@@ -727,7 +744,7 @@ export class OceanTools {
             input: { ...input, ...(input.free && { orderFreeInputs: true }), datasetServiceId: datasetPrice.serviceId, algorithmServiceId: algorithmPrice.serviceId },
             summary,
             spendEstimate: total.toString(),
-            idempotencyKey: `${input.datasetDid}:${datasetPrice.serviceId}:${ctx.principal.sub}:compute:${input.algorithmDid}${input.free ? `:free-orders:${input.computeEnv}` : ''}`
+            idempotencyKey: computeJobKey(ctx.principal.sub, input, datasetPrice, algorithmPrice, nodeBudget)
           },
           `Confirm the compute job on "${getMetadata(dataset).name}"`
         )
