@@ -4,3 +4,5 @@
 43a33704ebe48c2fa8c22661e325be44de097d2c:libs/config/config.test.ts:generic-api-key:13
 43a33704ebe48c2fa8c22661e325be44de097d2c:libs/secrets/guard.test.ts:jwt:8
 43a33704ebe48c2fa8c22661e325be44de097d2c:libs/secrets/guard.test.ts:private-key:60
+# - OP Sepolia devEURAU contract address (public), flagged by the PAYMENT_TOKEN key name
+f0650247fd4e0c1ad9e4097d62a96e5de701e50f:charts/nautilus-mcp/examples/values-existing-openbao.yaml:generic-api-key:35
