@@ -28,8 +28,11 @@ config:
   LOG_LEVEL: info
   # Issuer URL of the existing Keycloak realm, e.g. https://id.example.com/realms/acme
   KEYCLOAK_ISSUER: ""
-  CHAIN_ID: ""
-  # Prefer gateway/signer `secrets.RPC_URL` when the URL contains an API key.
+  # OP Sepolia. The apps default to it too, with devEURAU as the payment token.
+  CHAIN_ID: "11155420"
+  # Empty: the public OP Sepolia RPC (https://sepolia.optimism.io). Use gateway/signer
+  # `secrets.RPC_URL` when the URL contains an API key, and leave this empty then: a value
+  # here wins over the secret file.
   RPC_URL: ""
 
 # ---------------------------------------------------------------------------------------
@@ -41,6 +44,8 @@ gateway:
     # Public base URL; the MCP endpoint is ${PUBLIC_URL}/mcp. Must match the Ingress host.
     PUBLIC_URL: ""
     KEYCLOAK_GATEWAY_CLIENT_ID: nautilus-mcp-gateway
+    # Comma separated clients (azp) whose tokens may call /mcp; add each agent host's client.
+    KEYCLOAK_MCP_ALLOWED_CLIENTS: nautilus-mcp-client
     KEYCLOAK_SIGNER_CLIENT_ID: nautilus-signer-caller
     VERIFICATION_RPC_URL: ""
     OCEAN_NODE_URL: ""
@@ -69,6 +74,8 @@ gateway:
     S3_BUCKET: ""
     S3_PREFIX: ddo/
     S3_FORCE_PATH_STYLE: "false"
+    # Same, for S3_NODE_ENDPOINT.
+    S3_NODE_FORCE_PATH_STYLE: "false"
     # Defaults to the in-cluster signer Service (https, mTLS).
     SIGNER_URL: ""
     # Required. The organisation's wallet UI (https), e.g. https://wallet.example.org. The
@@ -93,17 +100,28 @@ gateway:
     BAO_AUTH: kubernetes
     BAO_ROLE: nautilus-mcp-gateway
     BAO_KV_MOUNT: nautilus-secrets
+    # Empty: devEURAU on OP Sepolia (0xD35141583f374d401fee1BFdDc35910E1D33a588, 6 decimals).
+    # Free assets need no payment token.
     PAYMENT_TOKEN: ""
-    # The escrow paid compute funds, only when the node quotes one other than ocean.js 10's
-    # default for the chain. pontusx-node on OP Sepolia still quotes the v1 EnterpriseEscrow
-    # 0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02 (the signer's defaults allow it). A signer
-    # policy file that sets `escrows` must list it.
+    # The escrow paid compute funds. Empty: the chain's EnterpriseEscrow in Ocean's address
+    # data (v2 on OP Sepolia). Set it only when the node quotes another one, and then exactly
+    # the one the node quotes: pontusx-node on OP Sepolia still quotes the v1 EnterpriseEscrow
+    # 0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02 (the examples set it; the signer's OP Sepolia
+    # defaults allow it). Empty it once the node moves to contracts 3.x: a wrong pin refuses
+    # paid compute before anything is spent. A signer policy file that sets `escrows` must
+    # list it.
     ESCROW_ADDRESS: ""
     MAX_PER_ORDER: "0"
     MAX_PER_USER_DAY: "0"
     MAX_PER_WALLET_DAY: "0"
     MAX_PENDING_JOBS_PER_USER: "5"
     JOB_DEADLINE_MINUTES: "30"
+    # How long the worker waits for an aborted job before the queue moves on.
+    DEADLINE_GRACE_SECONDS: "60"
+    # Downloads (access, compute results) fetched into Nextcloud: timeout and size cap.
+    DOWNLOAD_TIMEOUT_SECONDS: "600"
+    MAX_DOWNLOAD_BYTES: "5368709120"
+    NEXTCLOUD_UPLOAD_TIMEOUT_SECONDS: "900"
 
   # ENV_NAME: { name: <existing Secret>, key: <key in it> }. Mounted read-only under
   # /var/run/nautilus/secrets/ and passed as ENV_NAME_FILE. Entries with an empty name are

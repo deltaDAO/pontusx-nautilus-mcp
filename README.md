@@ -359,12 +359,15 @@ Secrets); the chart only references them and mounts them as files:
 | IPFS upload `Authorization` value, e.g. `Bearer <jwt>` (if the uploader needs one) | `gateway.secrets.IPFS_UPLOAD_AUTHORIZATION` |
 | S3 write/read keys (if `REMOTE_STORE=s3`) | `gateway.secrets.S3_*` |
 | RPC URL with API key | `gateway.secrets.RPC_URL`, `signer.secrets.RPC_URL` |
+| Organisation access key (`pxk_...`) from the wallet UI | `gateway.secrets.PONTUSX_ACCESS_KEY` (required) |
 
 **4. Install.** Start from
 [`examples/values-existing-openbao.yaml`](charts/nautilus-mcp/examples/values-existing-openbao.yaml):
-set the image digest, `KEYCLOAK_ISSUER`, `CHAIN_ID`, `PUBLIC_URL`, `OCEAN_NODE_URL`,
+set the image digest, `KEYCLOAK_ISSUER`, `PUBLIC_URL`, `OCEAN_NODE_URL`,
 `NEXTCLOUD_URL`, `signer.config.WALLET_ADDRESS`, the NetworkPolicy peers (ingress
 controller, Postgres, OpenBao), `PONTUSX_WALLET_URL`, the access key Secret and the spend limits.
+The example targets OP Sepolia (`CHAIN_ID` 11155420, devEURAU) and pins `ESCROW_ADDRESS` to
+the v1 EnterpriseEscrow pontusx-node quotes there; empty it once the node moves to contracts 3.x.
 
 ```sh
 helm upgrade --install nautilus-mcp oci://ghcr.io/deltadao/charts/nautilus-mcp \
@@ -451,7 +454,7 @@ keys go under `config` / `gateway.config` / `signer.config` and secrets under
 | `KEYCLOAK_ISSUER` | both | https URL | **required** |  |  |
 | `KEYCLOAK_GATEWAY_CLIENT_ID` | gateway | string | `nautilus-mcp-gateway` |  |  |
 | `KEYCLOAK_GATEWAY_CLIENT_SECRET` | gateway | string | **required** | yes |  |
-| `KEYCLOAK_MCP_ALLOWED_CLIENTS` | gateway | comma list |  |  | `nautilus-mcp-client`. Clients (`azp`) whose tokens may call `/mcp`; add the client id of each agent host you register. |
+| `KEYCLOAK_MCP_ALLOWED_CLIENTS` | gateway | comma list | `nautilus-mcp-client` |  | Clients (`azp`) whose tokens may call `/mcp`; add the client id of each agent host you register. |
 | `KEYCLOAK_SIGNER_CLIENT_ID` | gateway | string | `nautilus-signer-caller` |  |  |
 | `KEYCLOAK_SIGNER_CLIENT_SECRET` | gateway | string | **required** | yes |  |
 | `SESSION_SECRET` | gateway | string | **required** | yes | 32+ random bytes (base64) encrypting the web-page session cookie. |
@@ -484,7 +487,7 @@ keys go under `config` / `gateway.config` / `signer.config` and secrets under
 | `SIGNER_TLS_CERT` | gateway | string |  |  | mTLS client certificate for gateway -> signer (PEM files). |
 | `SIGNER_TLS_KEY` | gateway | string |  |  | File path. Set by the chart (cert-manager or existing Secret). |
 | `SIGNER_TLS_CA` | gateway | string |  |  | File path. Set by the chart. |
-| `ESCROW_ADDRESS` | gateway | 0x address |  |  | The escrow paid compute funds, when the node quotes one other than ocean.js 10's default for the chain (e.g. a pontusx-node still on Escrow v1 on OP Sepolia). Add it to the signer's `POLICY_FILE` `escrows` too. |
+| `ESCROW_ADDRESS` | gateway | 0x address | the chain's EnterpriseEscrow in Ocean's address data |  | The escrow paid compute funds; it must be the one the node quotes. pontusx-node on OP Sepolia still quotes the v1 EnterpriseEscrow `0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02`, which the compose `.env.example` and the Helm examples set. Empty it once the node moves to contracts 3.x: a wrong pin refuses paid compute before anything is spent. The signer's OP Sepolia defaults allow it; a `POLICY_FILE` that sets `escrows` must list it. |
 | `PONTUSX_WALLET_URL` | gateway | https URL | **required** |  | The organisation's wallet UI; the gateway uses `<url>/api/gateway`. |
 | `PONTUSX_ACCESS_KEY` | gateway | string | one of these two | yes | The organisation's access key (`pxk_...`). |
 | `PONTUSX_ACCESS_KEY_FILE` | gateway | file path | one of these two |  | A mounted file holding the key (preferred). Passed to nautilus as a path, which reads it again after the key is refused, so a rotated key is picked up without a restart. |
@@ -505,16 +508,16 @@ keys go under `config` / `gateway.config` / `signer.config` and secrets under
 | `BAO_TOKEN` | both | string |  | yes | Only with `BAO_AUTH=token` (compose development). Kubernetes uses the ServiceAccount token. |
 | `BAO_KV_MOUNT` | gateway | string | `nautilus-secrets` |  |  |
 | `BAO_CA_CERT` | both | string |  |  | File path of the OpenBao CA bundle. Set by the chart. |
-| `PAYMENT_TOKEN` | gateway | 0x address | devEURAU on OP Sepolia |  | Without one, only free assets can be bought. |
+| `PAYMENT_TOKEN` | gateway | 0x address | devEURAU on OP Sepolia (`0xD35141583f374d401fee1BFdDc35910E1D33a588`) |  | Without one, only free assets can be bought. |
 | `MAX_PER_ORDER` | gateway | decimal | `0` |  | Spend limits in payment-token units; checked when a job is queued and again before it runs. |
 | `MAX_PER_USER_DAY` | gateway | decimal | `0` |  |  |
 | `MAX_PER_WALLET_DAY` | gateway | decimal | `0` |  |  |
 | `MAX_PENDING_JOBS_PER_USER` | gateway | integer | `5` |  |  |
 | `JOB_DEADLINE_MINUTES` | gateway | integer | `30` |  |  |
-| `DEADLINE_GRACE_SECONDS` | gateway | integer |  |  | `60`. Wait for an aborted job before the queue continues. |
-| `DOWNLOAD_TIMEOUT_SECONDS` | gateway | integer |  |  | `600`. Overall timeout of a download into Nextcloud. |
-| `MAX_DOWNLOAD_BYTES` | gateway | integer |  |  | `5368709120`. Also capped by the size the asset declares. |
-| `NEXTCLOUD_UPLOAD_TIMEOUT_SECONDS` | gateway | integer |  |  | `900`. |
+| `DEADLINE_GRACE_SECONDS` | gateway | integer | `60` |  | Wait for an aborted job before the queue continues. |
+| `DOWNLOAD_TIMEOUT_SECONDS` | gateway | integer | `600` |  | Overall timeout of a download into Nextcloud. |
+| `MAX_DOWNLOAD_BYTES` | gateway | integer | `5368709120` (5 GiB) |  | Also capped by the size the asset declares. |
+| `NEXTCLOUD_UPLOAD_TIMEOUT_SECONDS` | gateway | integer | `900` |  |  |
 | `ALLOW_INSECURE_HTTP` | both | boolean | `false` |  | Development only; rejected in production. |
 | `SIGNER_AUDIENCE` | signer | string | `nautilus-signer` |  | The audience the caller's token must carry (Audience mapper on the caller client). |
 | `SIGNER_ALLOWED_CLIENTS` | signer | comma list | `nautilus-signer-caller` |  | Keycloak client ids allowed to call the signer (matched against `azp`). |

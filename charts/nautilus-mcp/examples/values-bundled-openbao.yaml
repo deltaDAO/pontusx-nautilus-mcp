@@ -19,7 +19,8 @@ image:
 config:
   NODE_ENV: production
   KEYCLOAK_ISSUER: https://id.example.com/realms/acme
-  CHAIN_ID: "32457"
+  # OP Sepolia; the RPC URL comes from secrets.RPC_URL (without one: https://sepolia.optimism.io).
+  CHAIN_ID: "11155420"
 
 gateway:
   config:
@@ -29,6 +30,10 @@ gateway:
     IPFS_UPLOAD_URL: https://ipfs.example.com/api/v0/add
     NEXTCLOUD_URL: https://cloud.example.com
     PONTUSX_WALLET_URL: https://wallet.example.org
+    # The escrow the node quotes for paid compute: pontusx-node on OP Sepolia still quotes the
+    # v1 EnterpriseEscrow. Empty it once the node moves to contracts 3.x; a wrong pin refuses
+    # paid compute before anything is spent.
+    ESCROW_ADDRESS: "0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02"
   secrets:
     KEYCLOAK_GATEWAY_CLIENT_SECRET: { name: nautilus-mcp-keycloak, key: gateway-client-secret }
     KEYCLOAK_SIGNER_CLIENT_SECRET: { name: nautilus-mcp-keycloak, key: signer-caller-secret }

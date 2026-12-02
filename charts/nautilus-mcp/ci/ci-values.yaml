@@ -3,7 +3,7 @@ image:
   digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
 config:
   KEYCLOAK_ISSUER: https://id.example.com/realms/acme
-  CHAIN_ID: "32457"
+  CHAIN_ID: "11155420"
 gateway:
   config:
     PUBLIC_URL: https://mcp.example.com

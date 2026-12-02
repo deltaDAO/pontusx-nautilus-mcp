@@ -249,6 +249,7 @@ services:
       S3_BUCKET: ${S3_BUCKET:-}
       S3_PREFIX: ${S3_PREFIX:-ddo/}
       S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-false}
+      S3_NODE_FORCE_PATH_STYLE: ${S3_NODE_FORCE_PATH_STYLE:-false}
       S3_WRITE_ACCESS_KEY_ID: ${S3_WRITE_ACCESS_KEY_ID:-}
       S3_WRITE_SECRET_ACCESS_KEY_FILE: /run/secrets/s3_write_secret_access_key
       S3_READ_ACCESS_KEY_ID: ${S3_READ_ACCESS_KEY_ID:-}
@@ -301,7 +302,7 @@ services:
   #   image: oceanprotocol/ocean-node:<version>@sha256:<digest>
   #   environment:
   #     PRIVATE_KEY_FILE: /run/secrets/ocean_node_private_key   # a separate node key, never the org wallet
-  #     RPCS: '{"<chainId>": {"rpc": "<rpc url>", "chainId": <chainId>, "network": "<name>"}}'
+  #     RPCS: '{"11155420": {"rpc": "https://sepolia.optimism.io", "chainId": 11155420, "network": "optimism-sepolia"}}'
   #     HTTP_API_PORT: "8000"
   #   networks: [public]
   #   ports: [127.0.0.1:8000:8000]
