@@ -6,6 +6,8 @@ test('free compute attaches the order for each published input and refuses an es
   const datasets = { did: 'did:ope:dataset', token: '0x' + '1'.repeat(40), order: '0x' + '3'.repeat(64) }
   const algorithm = { did: 'did:ope:algorithm', token: '0x' + '2'.repeat(40), order: '0x' + '4'.repeat(64) }
   let payment: object | null = null
+  let datasetFee: object | undefined
+  let algorithmFee: object | undefined
   let starts = 0
   const context = {
     signer: { getAddress: async () => '0x' + '5'.repeat(40) },
@@ -20,8 +22,8 @@ test('free compute attaches the order for each published input and refuses an es
       initializeCompute: async (input: { paymentToken?: string }) => {
         assert.equal(input.paymentToken, undefined)
         return {
-          payment, datasets: [{ datatoken: datasets.token, validOrder: datasets.order }],
-          algorithm: { datatoken: algorithm.token, validOrder: algorithm.order }
+          payment, datasets: [{ datatoken: datasets.token, validOrder: datasets.order, providerFee: datasetFee }],
+          algorithm: { datatoken: algorithm.token, validOrder: algorithm.order, providerFee: algorithmFee }
         }
       },
       freeComputeStart: async (input: { datasets: { transferTxId: string }[], algorithm: { transferTxId: string } }) => {
@@ -37,5 +39,16 @@ test('free compute attaches the order for each published input and refuses an es
   assert.equal(result.orders?.[algorithm.did + '#service'], algorithm.order)
   payment = { amount: '1' }
   await assert.rejects(() => freeCompute(input, context), /refused an escrow quote/)
+  payment = null
+  const nonzeroFee = {
+    providerFeeAmount: '1', providerFeeToken: '0x' + '0'.repeat(40),
+    providerFeeAddress: '0x' + '0'.repeat(40), providerData: '0x', validUntil: 0,
+    v: 0, r: '0x' + '0'.repeat(64), s: '0x' + '0'.repeat(64)
+  }
+  datasetFee = nonzeroFee
+  await assert.rejects(() => freeCompute(input, context), /refused a nonzero provider fee/)
+  datasetFee = undefined
+  algorithmFee = nonzeroFee
+  await assert.rejects(() => freeCompute(input, context), /refused a nonzero provider fee/)
   assert.equal(starts, 1)
 })

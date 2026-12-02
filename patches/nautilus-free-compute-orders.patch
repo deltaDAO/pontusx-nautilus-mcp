@@ -14,16 +14,16 @@ diff --git a/_esm/compute/index.js b/_esm/compute/index.js
 +            datasets, algorithm, resources, computeEnv: environment.id, consumerAddress,
 +            validUntil: environment.free.maxJobDuration, policyServer,
 +            output: config.output, queueMaxWaitTime: config.queueMaxWaitTime
-+        }), (result) => inputs.map((input) =>
-+            providerFeeToSend(matchInitializeResult(result, input, datatokenFor(input)))));
++        }), (result) => inputs.map((input) => {
++            const initialized = matchInitializeResult(result, input, datatokenFor(input));
++            if (BigInt(initialized.providerFee?.providerFeeAmount ?? 0) !== 0n)
++                throw new Error('Free compute refused a nonzero provider fee');
++            return providerFeeToSend(initialized);
++        }));
 +        if (initializeResults.payment)
 +            throw new Error('Free compute refused an escrow quote');
-+        const fees = inputs.map((input) => quoteProviderFee(providerFeeToSend(
-+            matchInitializeResult(initializeResults, input, datatokenFor(input)))));
-+        if (fees.some((fee) => fee && fee.amount !== 0n))
-+            throw new Error('Free compute refused a nonzero provider fee');
 +        const settlements = await planOrders({
-+            inputs, fees, initializeResults, signer, chainConfig: context.chainConfig,
++            inputs, fees: [], initializeResults, signer, chainConfig: context.chainConfig,
 +            consumer: environment.consumerAddress, logger, lookupPrevious: true
 +        });
 +        for (const { plan } of settlements) {
