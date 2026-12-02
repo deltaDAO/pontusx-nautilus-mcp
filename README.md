@@ -317,7 +317,9 @@ has no rights; turn on only these:
 - Optionally **Read credential list**: `list_credentials`, `verify_gaiax_participant` and the
   admin page then show each credential's issuer, format and store as the wallet stored them,
   and the self-check compares those issuers with `GAIAX_TRUSTED_ISSUERS` (informational: the
-  verifier checks the credential itself). It reveals metadata only (no credential, subject or label).
+  verifier checks the credential itself). An issuer that is not a plain DID or https URL is
+  shown as "unusual issuer omitted", so free text from the wallet never reaches the agent.
+  It reveals metadata only (no credential, subject or label).
   Without it they show the credential ids. The gateway reads with a separate token, so
   presenting never depends on this right.
 - Not **Sign DDOs**: the gateway signs DDOs with the organisation wallet through the signer.

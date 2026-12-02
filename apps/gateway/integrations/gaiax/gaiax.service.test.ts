@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { AssetBuilder, GAIAX_RESERVED_QUERY_IDS, validateSsiPolicyV2Value } from '@deltadao/nautilus'
 import type { AccessKeyScope, CredentialListing, GatewayConfig, WaltIdService } from '../../contracts.js'
+import { UNUSUAL_ISSUER } from '../waltid/presentation.js'
 import { GaiaXIntegration, gaiaxPolicy, ISSUER_CHECK, participantReport, queryIdFor } from './gaiax.service.js'
 
 const ISSUER = 'did:web:registry.lab.gaia-x.eu:development'
@@ -141,6 +142,15 @@ describe('Gaia-X participant self-check', () => {
     assert.equal(result.ok, true, JSON.stringify(result.checks))
     assert.equal(result.checks.at(-1)!.status, 'info')
     assert.match(result.checks.at(-1)!.detail, /other issuers: cred-2/)
+  })
+
+  it('names an omitted stored issuer as such and never trusts it', async () => {
+    const result = await integration(async () => scope(), {}, async () => ({
+      readable: true,
+      credentials: [{ id: 'cred-1', format: 'jwt_vc_json', issuer: UNUSUAL_ISSUER }]
+    })).verifyOwnParticipant()
+    assert.equal(result.checks.at(-1)!.status, 'warn')
+    assert.match(result.checks.at(-1)!.detail, /cred-1 \(unusual issuer omitted\)/)
   })
 
   it('compares issuers exactly', async () => {

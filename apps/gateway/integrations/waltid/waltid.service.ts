@@ -29,6 +29,7 @@ import {
 import { nodeTrusted } from './allowlist.js'
 import {
   actorFor,
+  displayIssuer,
   guardChallenge,
   type PresentationContext,
   type PresentationPolicy,
@@ -56,8 +57,7 @@ export type AccessKeyReader = WalletApi2CredentialReader & { readonly tokenSourc
  */
 const READ_NOT_ALLOWED = new Set(['scope_not_enabled', 'invalid_scope'])
 
-/** Longest issuer DID, credential id, and format or store passed on from the wallet's metadata. */
-const MAX_ISSUER = 200
+/** Longest credential id, and format or store passed on from the wallet's metadata. */
 const MAX_ID = 120
 const MAX_SHORT = 40
 
@@ -270,7 +270,8 @@ export class WaltIdIntegration implements WaltIdService, OnModuleDestroy {
    * SCOPE_TTL_MS and again as soon as the scope names other credentials; a failure is not
    * reused. Only credentials in `scope` are returned, so the list never shows one the key
    * may no longer present. wallet-api2 lists only the key's credentials, as metadata without
-   * subject or label; each value is cut to one short line (`untrustedText`). A key without
+   * subject or label; each value is cut to one short line (`untrustedText`), and an issuer
+   * that is not a plain DID or https URL is replaced (`displayIssuer`). A key without
    * the "Read credential list" right gives `readable: false` instead of an error, so the
    * tools still show the credential ids.
    */
@@ -289,7 +290,7 @@ export class WaltIdIntegration implements WaltIdService, OnModuleDestroy {
             .map(({ id, format, issuer, store, addedAt }) => ({
               id: untrustedText(id, MAX_ID),
               format: untrustedText(String(format), MAX_SHORT),
-              ...(issuer ? { issuer: untrustedText(issuer, MAX_ISSUER) } : {}),
+              ...(issuer ? { issuer: displayIssuer(issuer) } : {}),
               ...(store ? { store: untrustedText(store, MAX_SHORT) } : {}),
               ...(addedAt ? { addedAt: untrustedText(addedAt, MAX_SHORT) } : {})
             }))

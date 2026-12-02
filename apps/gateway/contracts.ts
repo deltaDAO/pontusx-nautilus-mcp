@@ -354,7 +354,8 @@ export interface AccessKeyScope {
  * One credential the access key may present, as wallet-api2 lists it to an access token
  * (`GET wallet/{walletId}/credentials`): metadata only, never the credential, its subject or
  * its label. The values are what the wallet stored at import, not verified by anyone: they
- * reach the agent cut to one short line each (`untrustedText`).
+ * reach the agent cut to one short line each (`untrustedText`); an issuer that is not a plain
+ * DID or https URL reaches it as `unusual issuer omitted` (`displayIssuer`).
  */
 export interface CredentialMetadata {
   id: string
