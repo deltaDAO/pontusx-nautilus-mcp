@@ -17,15 +17,18 @@ export class GaiaXTools implements OnModuleInit {
       description:
         "Checks that the organisation's wallet access key can present for Gaia-X gated assets: the key works, may " +
         'present, has credentials in its scope and may answer the unbound requests nodes send for Gaia-X sessions, and ' +
-        'that trusted issuers are configured and, when the key may read its credential list, that its credentials come ' +
-        'from them. Returns named pass/fail checks. Credential types and validity are checked by the node\'s verifier ' +
-        'at each presentation. Does not contact the Gaia-X clearing house.',
+        'that trusted issuers are configured. Returns `ok` (no check failed), a `summary` line and named checks, each ' +
+        'with status pass, fail, warn (a finding that does not decide ok) or skipped (not checked; detail says why). ' +
+        'When the key may read its credential list, an informational check compares the issuer the wallet stored for ' +
+        'each credential with the trusted issuers: unverified metadata, so it can warn but never counts as evidence. ' +
+        "Signature, credential types, validity and issuer are checked by the node's verifier at each presentation. " +
+        'Report skipped checks as not checked, not as passed. Does not contact the Gaia-X clearing house.',
       role: 'ocean:read',
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
       input: z.object({}),
       handler: async () => {
         const result = await this.gaiax.verifyOwnParticipant()
-        return { kind: 'result', data: result }
+        return { kind: 'result', data: { ...result } }
       }
     })
   }

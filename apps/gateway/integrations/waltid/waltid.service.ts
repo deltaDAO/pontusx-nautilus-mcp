@@ -33,7 +33,8 @@ import {
   type PresentationContext,
   type PresentationPolicy,
   presentationScope,
-  selectCredentials
+  selectCredentials,
+  untrustedText
 } from './presentation.js'
 
 /** An access key that ends within this many days is reported by `health()`. */
@@ -48,8 +49,16 @@ const SCOPE_TTL_MS = 30_000
 export type AccessKeyProvider = WalletApi2CredentialProvider & { readonly tokenSource: AccessKeyTokenSource }
 export type AccessKeyReader = WalletApi2CredentialReader & { readonly tokenSource: AccessKeyTokenSource }
 
-/** Codes with which the gateway or nautilus says the key lacks the "Read credential list" right. */
-const READ_NOT_ALLOWED = new Set(['scope_not_enabled', 'invalid_scope'])
+/**
+ * Codes with which the gateway (`scope_not_enabled`, `invalid_scope`) or nautilus's own
+ * check of the token's scopes says the key lacks the "Read credential list" right.
+ */
+const READ_NOT_ALLOWED = new Set(['scope_not_enabled', 'invalid_scope', 'scope_missing'])
+
+/** Longest issuer DID, credential id, and format or store passed on from the wallet's metadata. */
+const MAX_ISSUER = 200
+const MAX_ID = 120
+const MAX_SHORT = 40
 
 /**
  * The organisation's walt.id wallet-api2, reached with the organisation's access key
@@ -70,7 +79,7 @@ export class WaltIdIntegration implements WaltIdService, OnModuleDestroy {
   private inner?: Promise<AccessKeyProvider>
   private reader?: Promise<AccessKeyReader>
   private scope?: { value: Promise<AccessKeyScope>; until: number }
-  private listing?: { value: Promise<CredentialListing>; until: number }
+  private listing?: { value: Promise<CredentialListing>; until: number; scopeKey: string }
 
   constructor(
     @Inject(GATEWAY_CONFIG) private readonly config: GatewayConfig,
@@ -256,26 +265,33 @@ export class WaltIdIntegration implements WaltIdService, OnModuleDestroy {
   }
 
   /**
-   * Issuer, format and store of the credentials in the key's scope, asked at most every
-   * SCOPE_TTL_MS; a failure is not reused. wallet-api2 lists only the key's credentials, as
-   * metadata without subject or label. A key without the "Read credential list" right gives
-   * `readable: false` instead of an error, so the tools still show the credential ids.
+   * Issuer, format and store of the credentials in `scope`, asked at most every
+   * SCOPE_TTL_MS and again as soon as the scope names other credentials; a failure is not
+   * reused. Only credentials in `scope` are returned, so the list never shows one the key
+   * may no longer present. wallet-api2 lists only the key's credentials, as metadata without
+   * subject or label; each value is cut to one short line (`untrustedText`). A key without
+   * the "Read credential list" right gives `readable: false` instead of an error, so the
+   * tools still show the credential ids.
    */
-  listCredentials(): Promise<CredentialListing> {
+  listCredentials(scope: Pick<AccessKeyScope, 'keyId' | 'credentialIds'>): Promise<CredentialListing> {
     const now = Date.now()
-    if (this.listing && this.listing.until > now) return this.listing.value
+    const scopeKey = JSON.stringify([scope.keyId, [...scope.credentialIds].sort()])
+    if (this.listing && this.listing.until > now && this.listing.scopeKey === scopeKey) return this.listing.value
+    const inScope = new Set(scope.credentialIds)
     const value = (async (): Promise<CredentialListing> => {
       try {
         const credentials = await (await this.credentialReader()).listCredentials()
         return {
           readable: true,
-          credentials: credentials.map(({ id, format, issuer, store, addedAt }) => ({
-            id,
-            format,
-            ...(issuer ? { issuer } : {}),
-            ...(store ? { store } : {}),
-            ...(addedAt ? { addedAt } : {})
-          }))
+          credentials: credentials
+            .filter(({ id }) => inScope.has(id))
+            .map(({ id, format, issuer, store, addedAt }) => ({
+              id: untrustedText(id, MAX_ID),
+              format: untrustedText(String(format), MAX_SHORT),
+              ...(issuer ? { issuer: untrustedText(issuer, MAX_ISSUER) } : {}),
+              ...(store ? { store: untrustedText(store, MAX_SHORT) } : {}),
+              ...(addedAt ? { addedAt: untrustedText(addedAt, MAX_SHORT) } : {})
+            }))
         }
       } catch (error) {
         if (error instanceof WaltIdWalletError && error.code && READ_NOT_ALLOWED.has(error.code))
@@ -287,7 +303,7 @@ export class WaltIdIntegration implements WaltIdService, OnModuleDestroy {
         throw error
       }
     })()
-    const entry = { value, until: now + SCOPE_TTL_MS }
+    const entry = { value, until: now + SCOPE_TTL_MS, scopeKey }
     this.listing = entry
     value.catch(() => {
       if (this.listing === entry) this.listing = undefined

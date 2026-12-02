@@ -77,7 +77,7 @@ approve in the browser before anything is signed or paid.
 | `get_compute_status` | `ocean:read` | Status and result list of a compute job started by the organisation wallet. |
 | `nextcloud_browse` | `ocean:read` | Lists the Nextcloud publish folder (metadata only). |
 | `list_credentials` | `ocean:read` | What the organisation's wallet access key may present: the credentials in its scope (issuer, format and store with "Read credential list", else their ids), the wallet it acts from, its rights and expiry. |
-| `verify_gaiax_participant` | `ocean:read` | Checks that the access key can present for Gaia-X gated assets (with "Read credential list" also that its credentials come from `GAIAX_TRUSTED_ISSUERS`) and returns pass/fail checks. |
+| `verify_gaiax_participant` | `ocean:read` | Checks that the access key can present for Gaia-X gated assets and returns `ok` (no check failed), a summary and checks with status pass, fail, warn or skipped. With "Read credential list" an informational check compares the issuers the wallet stored with `GAIAX_TRUSTED_ISSUERS`; it can warn but never decides `ok`. |
 | `request_secret` | `ocean:publish` | Asks the user to enter a secret on a gateway page; returns a `secretRef`. |
 | `list_secrets` | `ocean:publish` | The user's secret references with status and allowed origins (never values). |
 | `publish_asset` | `ocean:publish` | **confirm.** Publishes a Nextcloud file or URL as an asset with an access or compute service, free or fixed price. |
@@ -315,8 +315,9 @@ has no rights; turn on only these:
   gated assets: today's nodes send Gaia-X (`jwt_vc_json`) requests without that binding. Turn
   it off once the nodes send bound requests.
 - Optionally **Read credential list**: `list_credentials`, `verify_gaiax_participant` and the
-  admin page then show each credential's issuer, format and store, and check the issuers
-  against `GAIAX_TRUSTED_ISSUERS`. It reveals metadata only (no credential, subject or label).
+  admin page then show each credential's issuer, format and store as the wallet stored them,
+  and the self-check compares those issuers with `GAIAX_TRUSTED_ISSUERS` (informational: the
+  verifier checks the credential itself). It reveals metadata only (no credential, subject or label).
   Without it they show the credential ids. The gateway reads with a separate token, so
   presenting never depends on this right.
 - Not **Sign DDOs**: the gateway signs DDOs with the organisation wallet through the signer.

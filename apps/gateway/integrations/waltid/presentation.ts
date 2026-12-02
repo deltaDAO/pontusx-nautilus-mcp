@@ -149,6 +149,20 @@ export function outsideValidity(credentialData: unknown, now = Date.now()): bool
   return until.some((time) => time <= now) || from.some((time) => time > now)
 }
 
+/**
+ * A string the wallet stored, not verified by anyone (a credential's issuer, id, format),
+ * as one short line for the agent and the admin page: control and format characters become
+ * spaces, runs of white space one space, and the result is cut to `max` characters with `…`.
+ * A cleaned issuer that differs from the stored one no longer matches GAIAX_TRUSTED_ISSUERS.
+ */
+export function untrustedText(value: string, max: number): string {
+  const line = value
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return line.length > max ? `${line.slice(0, max)}…` : line
+}
+
 /** Issuer trust: the issuer DID must be listed exactly (no prefix or host matching). */
 export function issuerTrusted(issuer: string | undefined, trustedIssuers: readonly string[]): boolean {
   return !!issuer && trustedIssuers.includes(issuer)

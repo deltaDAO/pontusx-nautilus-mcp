@@ -3,22 +3,46 @@ import { Inject, Injectable } from '@nestjs/common'
 import { getAddress } from 'ethers'
 import {
   type AccessKeyScope,
+  type CheckStatus,
   type CredentialListing,
   GATEWAY_CONFIG,
   type GaiaXPresetInput,
   type GaiaXService,
   type GatewayConfig,
+  type ParticipantCheck,
+  type ParticipantReport,
   WALTID,
   type WaltIdService
 } from '../../contracts.js'
+import { issuerTrusted } from '../waltid/presentation.js'
 
 /** VC policies of the preset, as the native SSI module names them. Issuer trust goes per query. */
 const VC_POLICIES = ['signature', 'expiration', 'not_before'] as const
 
-export interface ParticipantCheck {
-  name: string
-  ok: boolean
-  detail: string
+export type { ParticipantCheck, ParticipantReport } from '../../contracts.js'
+
+/** Name of the informational issuer check: it reads the wallet's stored metadata, not the credential. */
+export const ISSUER_CHECK = 'issuer claimed by stored credential is trusted (not verified)'
+
+const NOT_VERIFIED =
+  "not verified here: the node's verifier checks each credential's signature, type, validity and issuer at every presentation"
+
+const passOrFail = (ok: boolean): CheckStatus => (ok ? 'pass' : 'fail')
+
+/**
+ * The report of a list of checks: `ok` when none failed (`warn` and `skipped` do not decide
+ * it), and a one-line summary that names every check that did not pass.
+ */
+export function participantReport(checks: ParticipantCheck[]): ParticipantReport {
+  const named = (status: CheckStatus) => checks.filter((check) => check.status === status).map((check) => check.name)
+  const failed = named('fail')
+  const counts = (['pass', 'fail', 'warn', 'skipped'] as const).map((status) => `${named(status).length} ${status}`).join(', ')
+  const notes = [
+    ...(failed.length ? [`failed: ${failed.join('; ')}`] : []),
+    ...(named('warn').length ? [`warnings: ${named('warn').join('; ')}`] : []),
+    ...(named('skipped').length ? [`not checked: ${named('skipped').join('; ')}`] : [])
+  ]
+  return { ok: failed.length === 0, summary: [counts, ...notes].join('. '), checks }
 }
 
 /**
@@ -92,49 +116,51 @@ export class GaiaXIntegration implements GaiaXService {
   /**
    * Checks that the organisation's access key can present for a Gaia-X gate: it works, may
    * present, has credentials in its scope, and may answer the unbound requests today's nodes
-   * send for `jwt_vc_json` sessions; and that issuer trust is configured.
+   * send for `jwt_vc_json` sessions; and that issuer trust is configured. `ok` is true when
+   * none of these fails.
    *
-   * With "Read credential list" the key also reveals each credential's issuer, which is
-   * checked against GAIAX_TRUSTED_ISSUERS. Types and validity stay unknown here (they are
-   * shown on the wallet UI's Credentials page); the verifier checks them at every
-   * presentation (`expiration`, `not_before`, `allowed_issuer`).
+   * With "Read credential list" the key also reveals the issuer the wallet stored for each
+   * credential, compared with GAIAX_TRUSTED_ISSUERS in an informational check (`ISSUER_CHECK`)
+   * that never decides `ok`: the stored issuer is unverified metadata, and types and validity
+   * are unknown here. A mismatch is a warning; a match is no evidence. The verifier checks
+   * signature, type, validity and issuer at every presentation.
    */
-  async verifyOwnParticipant(): Promise<{ ok: boolean; checks: ParticipantCheck[] }> {
+  async verifyOwnParticipant(): Promise<ParticipantReport> {
     const checks: ParticipantCheck[] = []
     let scope: AccessKeyScope
     try {
       scope = await this.waltid.keyScope()
       checks.push({
         name: 'access key',
-        ok: true,
+        status: 'pass',
         detail: `${scope.keyId} (${scope.keyName}) of ${scope.organization}, wallet ${scope.walletId}, expires ${scope.expiresAt}`
       })
     } catch (error) {
       checks.push({
         name: 'access key',
-        ok: false,
-        detail: `the wallet could not be reached with the access key: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`
+        status: 'fail',
+        detail: `the wallet could not be reached with the access key: ${errorText(error)}`
       })
-      return { ok: false, checks }
+      return participantReport(checks)
     }
 
     checks.push({
       name: 'may present',
-      ok: scope.scopes.includes('present'),
+      status: passOrFail(scope.scopes.includes('present')),
       detail: scope.scopes.includes('present')
         ? 'the key has the present right'
         : 'the key may not present credentials; an admin turns on "Present credentials" for it'
     })
     checks.push({
       name: 'credentials in scope',
-      ok: scope.credentialIds.length > 0,
+      status: passOrFail(scope.credentialIds.length > 0),
       detail: scope.credentialIds.length
         ? scope.credentialIds.join(', ').slice(0, 1000)
         : 'none; an admin adds the Gaia-X credentials to the key (wallet UI: Access keys, the key, Scope)'
     })
     checks.push({
       name: 'unbound requests',
-      ok: scope.unboundRequests,
+      status: passOrFail(scope.unboundRequests),
       detail: scope.unboundRequests
         ? 'the key may answer requests not bound to a consumer address'
         : "today's nodes send Gaia-X (jwt_vc_json) requests without a consumer binding, which the key may not answer; an admin turns on \"Answer requests that are not bound to a consumer address\""
@@ -143,51 +169,60 @@ export class GaiaXIntegration implements GaiaXService {
     const issuers = this.config.GAIAX_TRUSTED_ISSUERS
     checks.push({
       name: 'trusted issuers configured',
-      ok: issuers.length > 0,
+      status: passOrFail(issuers.length > 0),
       detail: issuers.length ? issuers.join(', ') : 'GAIAX_TRUSTED_ISSUERS is empty, so no issuer can be trusted'
     })
-    if (issuers.length) checks.push(await this.issuerCheck(issuers))
+    checks.push(
+      issuers.length
+        ? await this.issuerCheck(scope, issuers)
+        : { name: ISSUER_CHECK, status: 'skipped', detail: 'GAIAX_TRUSTED_ISSUERS is empty (see above)' }
+    )
 
-    return { ok: checks.every((check) => check.ok), checks }
+    return participantReport(checks)
   }
 
   /**
-   * Whether the key's credentials come from trusted issuers, from the credential list when
-   * the key may read it ("Read credential list"). Passes when at least one does; names the
-   * others. Without that right the issuers are unknown here, which is reported, not failed:
-   * the verifier checks them at every presentation (`allowed_issuer`).
+   * Informational: whether the issuer the wallet stored for at least one of the key's
+   * credentials is in GAIAX_TRUSTED_ISSUERS, from the credential list when the key may read
+   * it ("Read credential list"). `warn` when none is, `pass` (no evidence) when one is,
+   * `skipped` when the list cannot be read. Never `fail`: the stored issuer is metadata the
+   * wallet kept at import, not a verified claim.
    */
-  private async issuerCheck(issuers: readonly string[]): Promise<ParticipantCheck> {
-    const name = 'credentials from trusted issuers'
+  private async issuerCheck(scope: AccessKeyScope, issuers: readonly string[]): Promise<ParticipantCheck> {
+    const name = ISSUER_CHECK
     let listing: CredentialListing
     try {
-      listing = await this.waltid.listCredentials()
+      listing = await this.waltid.listCredentials(scope)
     } catch (error) {
-      return {
-        name,
-        ok: false,
-        detail: `the credential list could not be read: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`
-      }
+      listing = { readable: false, reason: `the credential list could not be read: ${errorText(error)}` }
     }
-    if (!listing.readable) return { name, ok: true, detail: `not checked: ${listing.reason}` }
-    const trusted = listing.credentials.filter((credential) => credential.issuer && issuers.includes(credential.issuer))
+    if (!listing.readable) return { name, status: 'skipped', detail: `not checked: ${listing.reason}` }
+    const trusted = listing.credentials.filter((credential) => issuerTrusted(credential.issuer, issuers))
     const others = listing.credentials.filter((credential) => !trusted.includes(credential))
     const named = (list: typeof trusted) =>
       list.map((credential) => `${credential.id} (${credential.issuer ?? 'issuer unknown'})`).join(', ')
     if (!trusted.length)
       return {
         name,
-        ok: false,
-        detail: listing.credentials.length
-          ? `none of the key's credentials comes from GAIAX_TRUSTED_ISSUERS: ${named(others)}`.slice(0, 1000)
-          : 'the key lists no credentials'
-      }
+        status: 'warn',
+        detail: (listing.credentials.length
+          ? `no credential of the key names an issuer in GAIAX_TRUSTED_ISSUERS in the wallet's stored metadata, so the verifier's allowed_issuer policy will likely refuse them: ${named(others)}`
+          : 'the wallet lists none of the key\'s credentials'
+        ).slice(0, 900) + `; ${NOT_VERIFIED}`
+    }
     return {
       name,
-      ok: true,
-      detail: [`trusted: ${named(trusted)}`, ...(others.length ? [`other issuers: ${named(others)}`] : [])].join('; ').slice(0, 1000)
+      status: 'pass',
+      detail:
+        [`stored issuer is trusted: ${named(trusted)}`, ...(others.length ? [`other issuers: ${named(others)}`] : [])]
+          .join('; ')
+          .slice(0, 900) + `; ${NOT_VERIFIED}`
     }
   }
+}
+
+function errorText(error: unknown): string {
+  return (error instanceof Error ? error.message : String(error)).slice(0, 200)
 }
 
 /** Checksummed, de-duplicated addresses. Throws on none, on `'*'` and on anything else. */

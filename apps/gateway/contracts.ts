@@ -353,7 +353,8 @@ export interface AccessKeyScope {
 /**
  * One credential the access key may present, as wallet-api2 lists it to an access token
  * (`GET wallet/{walletId}/credentials`): metadata only, never the credential, its subject or
- * its label.
+ * its label. The values are what the wallet stored at import, not verified by anyone: they
+ * reach the agent cut to one short line each (`untrustedText`).
  */
 export interface CredentialMetadata {
   id: string
@@ -379,9 +380,34 @@ export interface WaltIdService {
   credentialProvider(): CredentialProvider
   /** What the access key may do. */
   keyScope(): Promise<AccessKeyScope>
-  /** Issuer, format and store of the credentials in the key's scope, when the key may read them. */
-  listCredentials(): Promise<CredentialListing>
+  /**
+   * Issuer, format and store of the credentials in `scope` (from `keyScope()`), when the key
+   * may read them. Only credentials still in that scope are listed, and a scope with other
+   * credentials reads the list again, so the list never outlives the scope it was read for.
+   */
+  listCredentials(scope: Pick<AccessKeyScope, 'keyId' | 'credentialIds'>): Promise<CredentialListing>
   health(): Promise<{ ok: boolean; detail: string }>
+}
+
+/**
+ * The result of one participant check. `pass` and `fail` decide the report's `ok`; `warn` is
+ * a finding that does not (an informational check, for example one on unverified wallet
+ * metadata); `skipped` means not checked, with the reason in `detail`.
+ */
+export type CheckStatus = 'pass' | 'fail' | 'warn' | 'skipped'
+
+export interface ParticipantCheck {
+  name: string
+  status: CheckStatus
+  detail: string
+}
+
+export interface ParticipantReport {
+  /** No check failed: every check that was run and decides readiness passed. */
+  ok: boolean
+  /** One line: counts per status, and the names of the failed, warned and skipped checks. */
+  summary: string
+  checks: ParticipantCheck[]
 }
 
 export interface GaiaXPresetInput {
@@ -393,5 +419,5 @@ export interface GaiaXService {
   /** Applies the Gaia-X gate (types, trusted issuers, signature policy, allow list) to an AssetBuilder. */
   applyPreset(builder: unknown, input: GaiaXPresetInput): void
   /** Checks that the organisation's access key can present Gaia-X credentials. */
-  verifyOwnParticipant(): Promise<{ ok: boolean; checks: Array<{ name: string; ok: boolean; detail: string }> }>
+  verifyOwnParticipant(): Promise<ParticipantReport>
 }
