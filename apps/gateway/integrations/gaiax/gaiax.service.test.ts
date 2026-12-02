@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { AssetBuilder, GAIAX_RESERVED_QUERY_IDS, validateSsiPolicyV2Value } from '@deltadao/nautilus'
-import type { AccessKeyScope, GatewayConfig, WaltIdService } from '../../contracts.js'
+import type { AccessKeyScope, CredentialListing, GatewayConfig, WaltIdService } from '../../contracts.js'
 import { GaiaXIntegration, gaiaxPolicy, queryIdFor } from './gaiax.service.js'
 
 const ISSUER = 'did:web:registry.lab.gaia-x.eu:development'
@@ -22,10 +22,19 @@ const scope = (overrides: Partial<AccessKeyScope> = {}): AccessKeyScope => ({
   ...overrides
 })
 
-const integration = (keyScope: () => Promise<AccessKeyScope>, config: Partial<GatewayConfig> = {}) =>
+const trustedListing = async (): Promise<CredentialListing> => ({
+  readable: true,
+  credentials: [{ id: 'cred-1', format: 'jwt_vc_json', issuer: ISSUER, store: 'org' }]
+})
+
+const integration = (
+  keyScope: () => Promise<AccessKeyScope>,
+  config: Partial<GatewayConfig> = {},
+  listCredentials: () => Promise<CredentialListing> = trustedListing
+) =>
   new GaiaXIntegration(
     { GAIAX_CREDENTIAL_TYPES: ['gx:LegalPerson'], GAIAX_TRUSTED_ISSUERS: [ISSUER], ...config } as GatewayConfig,
-    { keyScope } as WaltIdService
+    { keyScope, listCredentials } as WaltIdService
   )
 
 describe('Gaia-X preset (SSIpolicyV2)', () => {
@@ -81,8 +90,51 @@ describe('Gaia-X participant self-check', () => {
     assert.equal(result.ok, true, JSON.stringify(result.checks))
     assert.deepEqual(
       result.checks.map((check) => check.name),
-      ['access key', 'may present', 'credentials in scope', 'unbound requests', 'trusted issuers configured']
+      ['access key', 'may present', 'credentials in scope', 'unbound requests', 'trusted issuers configured', 'credentials from trusted issuers']
     )
+    assert.match(result.checks.at(-1)!.detail, /trusted: cred-1 \(did:web:registry/)
+  })
+
+  it('fails when no credential of the key comes from a trusted issuer, and names the issuers', async () => {
+    const result = await integration(async () => scope(), {}, async () => ({
+      readable: true,
+      credentials: [{ id: 'cred-1', format: 'jwt_vc_json', issuer: 'did:web:self.example.com' }, { id: 'cred-2', format: 'jwt_vc_json' }]
+    })).verifyOwnParticipant()
+    assert.equal(result.ok, false)
+    const check = result.checks.find((c) => c.name === 'credentials from trusted issuers')!
+    assert.equal(check.ok, false)
+    assert.match(check.detail, /cred-1 \(did:web:self\.example\.com\), cred-2 \(issuer unknown\)/)
+  })
+
+  it('passes and names other issuers when at least one credential comes from a trusted issuer', async () => {
+    const result = await integration(async () => scope(), {}, async () => ({
+      readable: true,
+      credentials: [
+        { id: 'cred-1', format: 'jwt_vc_json', issuer: ISSUER },
+        { id: 'cred-2', format: 'jwt_vc_json', issuer: 'did:web:self.example.com' }
+      ]
+    })).verifyOwnParticipant()
+    assert.equal(result.ok, true, JSON.stringify(result.checks))
+    assert.match(result.checks.at(-1)!.detail, /other issuers: cred-2/)
+  })
+
+  it('reports the issuers as not checked for a key without "Read credential list"', async () => {
+    const result = await integration(async () => scope(), {}, async () => ({ readable: false, reason: 'the access key may not read the credential list' })).verifyOwnParticipant()
+    assert.equal(result.ok, true, JSON.stringify(result.checks))
+    assert.match(result.checks.at(-1)!.detail, /^not checked: the access key may not read/)
+  })
+
+  it('fails the issuer check when the list cannot be read', async () => {
+    const result = await integration(async () => scope(), {}, async () => {
+      throw new Error('gateway_unreachable')
+    }).verifyOwnParticipant()
+    assert.equal(result.ok, false)
+    assert.match(result.checks.at(-1)!.detail, /could not be read: gateway_unreachable/)
+  })
+
+  it('skips the issuer check without trusted issuers (that check already fails)', async () => {
+    const result = await integration(async () => scope(), { GAIAX_TRUSTED_ISSUERS: [] }).verifyOwnParticipant()
+    assert.equal(result.checks.at(-1)!.name, 'trusted issuers configured')
   })
 
   it('names what an admin has to change', async () => {

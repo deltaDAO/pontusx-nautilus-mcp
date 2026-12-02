@@ -281,6 +281,23 @@ export class AdminPageController {
     let body
     try {
       const scope = guardOutput(await this.peers.waltid.keyScope(), this.registry).value
+      // The list only adds issuer, format and store; a failure leaves the ids, with the reason.
+      const listing = guardOutput(
+        await this.peers.waltid
+          .listCredentials()
+          .catch((error: unknown) => ({ readable: false as const, reason: `the credential list could not be read: ${(error as Error).message}` })),
+        this.registry
+      ).value
+      const credentials = scope.credentialIds.length
+        ? listing.readable
+          ? html`<table><tr><th>Id</th><th>Issuer</th><th>Format</th><th>Store</th></tr>${listing.credentials.map(
+              (credential) =>
+                html`<tr><td><code>${credential.id}</code></td><td>${credential.issuer ?? ''}</td><td>${credential.format}</td><td>${
+                  credential.store ?? ''
+                }</td></tr>`
+            )}</table>`
+          : html`<ul>${scope.credentialIds.map((id) => html`<li><code>${id}</code></li>`)}</ul><p class="muted">Issuers not shown: ${listing.reason}.</p>`
+        : html`<p class="muted">None. Add the organisation's Gaia-X credentials to the key's scope.</p>`
       body = html`<div class="card">${definitionList({
         'Access key': `${scope.keyId} (${scope.keyName})`,
         Organisation: scope.organization,
@@ -291,11 +308,7 @@ export class AdminPageController {
         Expires: scope.expiresAt
       })}</div>
 <h2>Credentials the key may present</h2>
-<div class="card">${
-        scope.credentialIds.length
-          ? html`<ul>${scope.credentialIds.map((id) => html`<li><code>${id}</code></li>`)}</ul>`
-          : html`<p class="muted">None. Add the organisation's Gaia-X credentials to the key's scope.</p>`
-      }</div>`
+<div class="card">${credentials}</div>`
     } catch (error) {
       body = html`<div class="card error"><p>The wallet cannot be reached with the access key: ${
         guardOutput((error as Error).message, this.registry).value

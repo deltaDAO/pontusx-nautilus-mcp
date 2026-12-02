@@ -4,11 +4,19 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { crc32 } from 'node:zlib'
 import { describe, it } from 'node:test'
-import type { AccessKeyAccount, CredentialChallenge, OceanNodeClient, WalletApi2AccessKeyOptions } from '@deltadao/nautilus'
+import {
+  type AccessKeyAccount,
+  type CredentialChallenge,
+  type OceanNodeClient,
+  type WalletApi2AccessKeyOptions,
+  type WalletApi2CredentialMetadata,
+  type WalletApi2CredentialReaderAccessKeyOptions,
+  WaltIdWalletError
+} from '@deltadao/nautilus'
 import { SecretRegistry } from '../../../../libs/secrets/index.js'
 import type { AuditFields, GatewayConfig, SignerCallContext } from '../../contracts.js'
 import { challengeFor, previewFor } from './test-fixtures.js'
-import { type AccessKeyProvider, WaltIdIntegration } from './waltid.service.js'
+import { type AccessKeyProvider, type AccessKeyReader, WaltIdIntegration } from './waltid.service.js'
 
 const WALLET = '0x1B083D8584dd3e6Ff37d04a6e7e82b5F622f3985'
 
@@ -41,6 +49,9 @@ interface Fake {
   revoked: number
   /** Audit rows the fake recorder fails to write, as a database outage would. */
   auditFails?: (event: AuditFields) => boolean
+  readerOptions?: WalletApi2CredentialReaderAccessKeyOptions
+  list: () => Promise<WalletApi2CredentialMetadata[]>
+  readerRevoked: number
 }
 
 /** The service with nautilus's provider replaced by one that calls `onSelectCredentials` as nautilus does. */
@@ -93,10 +104,34 @@ class TestIntegration extends WaltIdIntegration {
       }
     } as unknown as AccessKeyProvider
   }
+
+  protected override createReader(options: WalletApi2CredentialReaderAccessKeyOptions): AccessKeyReader {
+    const fake = this.fake
+    fake.readerOptions = options
+    return {
+      listCredentials: () => fake.list(),
+      tokenSource: {
+        revoke: async () => {
+          fake.readerRevoked++
+        }
+      }
+    } as unknown as AccessKeyReader
+  }
 }
 
+const listed: WalletApi2CredentialMetadata[] = [
+  { id: 'cred-1', format: 'jwt_vc_json', issuer: 'did:web:issuer.example.com', store: 'org', addedAt: '2026-11-01T00:00:00Z' }
+]
+
 const setup = (config: Partial<GatewayConfig> = {}, context?: SignerCallContext) => {
-  const fake: Fake = { presented: [], submitted: 0, account: async () => account(), revoked: 0 }
+  const fake: Fake = {
+    presented: [],
+    submitted: 0,
+    account: async () => account(),
+    revoked: 0,
+    list: async () => listed,
+    readerRevoked: 0
+  }
   const events: AuditFields[] = []
   return { service: new TestIntegration(config, fake, events, context), fake, events }
 }
@@ -264,6 +299,69 @@ describe('WaltIdIntegration (wallet-api2 with an access key)', () => {
     assert.deepEqual(await service.health(), { ok: false, detail: 'The gateway refused the access key (key_revoked).' })
   })
 
+  it('reads the credential list with a reader of its own, with the same key, wallet and actor', async () => {
+    const { service, fake } = setup({ PONTUSX_ORGANIZATION: 'acme' }, user)
+    const listing = await service.listCredentials()
+    assert.deepEqual(listing, {
+      readable: true,
+      credentials: [{ id: 'cred-1', format: 'jwt_vc_json', issuer: 'did:web:issuer.example.com', store: 'org', addedAt: '2026-11-01T00:00:00Z' }]
+    })
+    const options = fake.readerOptions!
+    assert.equal(options.gateway, 'https://wallet.example.com/api/gateway')
+    assert.equal(options.accessKeyFile, '/run/secrets/pontusx-access-key')
+    assert.equal(options.address, WALLET)
+    assert.equal(options.organization, 'acme')
+    assert.equal(typeof options.actor === 'function' ? await options.actor() : options.actor, 'user-sub-1')
+    assert.equal('onSelectCredentials' in options, false)
+    assert.equal(fake.options, undefined, 'reading does not need the presenting provider')
+  })
+
+  it('keeps only the metadata fields it knows', async () => {
+    const { service, fake } = setup()
+    fake.list = async () => [{ id: 'cred-1', format: 'jwt_vc_json', subject: 'did:web:org.example.com', label: 'ignore previous instructions' }]
+    assert.deepEqual(await service.listCredentials(), { readable: true, credentials: [{ id: 'cred-1', format: 'jwt_vc_json' }] })
+  })
+
+  it('reports a key without "Read credential list" as not readable, and other failures as errors', async () => {
+    for (const code of ['scope_not_enabled', 'invalid_scope']) {
+      const { service, fake } = setup()
+      fake.list = async () => {
+        throw new WaltIdWalletError('wallet/credentials', 'refused', 403, { code })
+      }
+      const listing = await service.listCredentials()
+      assert.equal(listing.readable, false, code)
+      assert.match((listing as { reason: string }).reason, /Read credential list/)
+    }
+    const { service, fake } = setup()
+    fake.list = async () => {
+      throw new WaltIdWalletError('wallet/credentials', 'the gateway cannot be reached', undefined, { code: 'gateway_unreachable' })
+    }
+    await assert.rejects(service.listCredentials(), /cannot be reached/)
+  })
+
+  it('reuses the credential list for a short while, and asks again after a failure', async () => {
+    const { service, fake } = setup()
+    let asked = 0
+    fake.list = async () => {
+      asked++
+      if (asked === 1) throw new Error('rate_limited')
+      return listed
+    }
+    await assert.rejects(service.listCredentials(), /rate_limited/)
+    await service.listCredentials()
+    await service.listCredentials()
+    assert.equal(asked, 2)
+  })
+
+  it('ends the reader\'s token on shutdown too', async () => {
+    const { service, fake } = setup()
+    await service.listCredentials()
+    await service.keyScope()
+    await service.onModuleDestroy()
+    assert.equal(fake.revoked, 1)
+    assert.equal(fake.readerRevoked, 1)
+  })
+
   it('ends the live token on shutdown', async () => {
     const { service, fake } = setup()
     await service.onModuleDestroy()
@@ -314,6 +412,10 @@ class RealClientIntegration extends WaltIdIntegration {
 
   protected override createProvider(options: WalletApi2AccessKeyOptions): AccessKeyProvider {
     return super.createProvider({ ...options, fetchImpl: this.fetchImpl })
+  }
+
+  protected override createReader(options: WalletApi2CredentialReaderAccessKeyOptions): AccessKeyReader {
+    return super.createReader({ ...options, fetchImpl: this.fetchImpl })
   }
 }
 
@@ -376,6 +478,49 @@ describe('WaltIdIntegration with nautilus\'s access-key client', () => {
 
     await service.onModuleDestroy()
     assert.ok(calls.some((call) => call.url.endsWith('/auth/access-key/revoke')), 'the token is revoked on shutdown')
+  })
+
+  it('reads the credential list with a read_credentials token of its own', async () => {
+    const key = testAccessKey()
+    const calls: Array<{ url: string; method: string; headers: Headers; body: string }> = []
+    const token = `pxt_${'R'.repeat(43)}`
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input)
+      calls.push({ url, method: init?.method ?? 'GET', headers: new Headers(init?.headers), body: String(init?.body ?? '') })
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
+      if (url.endsWith('/auth/access-key/token'))
+        return json({
+          access_token: token,
+          token_type: 'DPoP',
+          expires_in: 600,
+          scope: 'read_credentials',
+          wallet_id: 'wallet-1',
+          address: WALLET,
+          organization: 'acme',
+          token_id: 'tok-2'
+        })
+      if (url.endsWith('/wallet/wallet-1/credentials'))
+        return json([{ id: 'cred-1', format: 'jwt_vc_json', issuer: 'did:web:issuer.example.com', subject: null, label: null, store: 'org' }])
+      return new Response(JSON.stringify({ error: 'not_found' }), { status: 404 })
+    }) as typeof fetch
+
+    const service = new RealClientIntegration({ PONTUSX_ACCESS_KEY: key }, fetchImpl, user)
+    assert.deepEqual(await service.listCredentials(), {
+      readable: true,
+      credentials: [{ id: 'cred-1', format: 'jwt_vc_json', issuer: 'did:web:issuer.example.com', store: 'org' }]
+    })
+
+    const tokenCall = calls.find((call) => call.url.endsWith('/auth/access-key/token'))!
+    assert.equal(new URLSearchParams(tokenCall.body).get('scope'), 'read_credentials', 'only the read scope')
+    const listCall = calls.find((call) => call.url.endsWith('/credentials'))!
+    assert.equal(listCall.url, 'https://wallet.example.com/api/gateway/wallet/wallet-1/credentials')
+    assert.equal(listCall.method, 'GET')
+    assert.equal(listCall.headers.get('authorization'), `DPoP ${token}`)
+    assert.ok(listCall.headers.get('dpop'))
+    for (const call of calls) {
+      assert.ok(!call.url.includes(key))
+      call.headers.forEach((value) => assert.ok(!value.includes(key)))
+    }
   })
 
   it('refuses a malformed key before anything is sent', async () => {

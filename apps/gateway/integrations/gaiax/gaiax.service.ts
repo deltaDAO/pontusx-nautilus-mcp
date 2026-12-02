@@ -3,6 +3,7 @@ import { Inject, Injectable } from '@nestjs/common'
 import { getAddress } from 'ethers'
 import {
   type AccessKeyScope,
+  type CredentialListing,
   GATEWAY_CONFIG,
   type GaiaXPresetInput,
   type GaiaXService,
@@ -93,8 +94,9 @@ export class GaiaXIntegration implements GaiaXService {
    * present, has credentials in its scope, and may answer the unbound requests today's nodes
    * send for `jwt_vc_json` sessions; and that issuer trust is configured.
    *
-   * The key reveals credential ids only, not their types, issuers or validity: those are
-   * shown on the wallet UI's Credentials page. The verifier checks them at every
+   * With "Read credential list" the key also reveals each credential's issuer, which is
+   * checked against GAIAX_TRUSTED_ISSUERS. Types and validity stay unknown here (they are
+   * shown on the wallet UI's Credentials page); the verifier checks them at every
    * presentation (`expiration`, `not_before`, `allowed_issuer`).
    */
   async verifyOwnParticipant(): Promise<{ ok: boolean; checks: ParticipantCheck[] }> {
@@ -144,8 +146,47 @@ export class GaiaXIntegration implements GaiaXService {
       ok: issuers.length > 0,
       detail: issuers.length ? issuers.join(', ') : 'GAIAX_TRUSTED_ISSUERS is empty, so no issuer can be trusted'
     })
+    if (issuers.length) checks.push(await this.issuerCheck(issuers))
 
     return { ok: checks.every((check) => check.ok), checks }
+  }
+
+  /**
+   * Whether the key's credentials come from trusted issuers, from the credential list when
+   * the key may read it ("Read credential list"). Passes when at least one does; names the
+   * others. Without that right the issuers are unknown here, which is reported, not failed:
+   * the verifier checks them at every presentation (`allowed_issuer`).
+   */
+  private async issuerCheck(issuers: readonly string[]): Promise<ParticipantCheck> {
+    const name = 'credentials from trusted issuers'
+    let listing: CredentialListing
+    try {
+      listing = await this.waltid.listCredentials()
+    } catch (error) {
+      return {
+        name,
+        ok: false,
+        detail: `the credential list could not be read: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`
+      }
+    }
+    if (!listing.readable) return { name, ok: true, detail: `not checked: ${listing.reason}` }
+    const trusted = listing.credentials.filter((credential) => credential.issuer && issuers.includes(credential.issuer))
+    const others = listing.credentials.filter((credential) => !trusted.includes(credential))
+    const named = (list: typeof trusted) =>
+      list.map((credential) => `${credential.id} (${credential.issuer ?? 'issuer unknown'})`).join(', ')
+    if (!trusted.length)
+      return {
+        name,
+        ok: false,
+        detail: listing.credentials.length
+          ? `none of the key's credentials comes from GAIAX_TRUSTED_ISSUERS: ${named(others)}`.slice(0, 1000)
+          : 'the key lists no credentials'
+      }
+    return {
+      name,
+      ok: true,
+      detail: [`trusted: ${named(trusted)}`, ...(others.length ? [`other issuers: ${named(others)}`] : [])].join('; ').slice(0, 1000)
+    }
   }
 }
 

@@ -350,6 +350,27 @@ export interface AccessKeyScope {
   unboundRequests: boolean
 }
 
+/**
+ * One credential the access key may present, as wallet-api2 lists it to an access token
+ * (`GET wallet/{walletId}/credentials`): metadata only, never the credential, its subject or
+ * its label.
+ */
+export interface CredentialMetadata {
+  id: string
+  format: string
+  issuer?: string
+  /** `org` (the organisation's store) or `wallet` (the wallet's own). */
+  store?: string
+  addedAt?: string
+}
+
+/**
+ * The credential list of the access key. `readable: false` when the key lacks the
+ * "Read credential list" right (`read_credentials`); then only the ids of `keyScope()` are
+ * known, and `reason` says why.
+ */
+export type CredentialListing = { readable: true; credentials: CredentialMetadata[] } | { readable: false; reason: string }
+
 export interface WaltIdService {
   /**
    * Credential provider for nautilus: presents from wallet-api2 with the organisation's
@@ -358,6 +379,8 @@ export interface WaltIdService {
   credentialProvider(): CredentialProvider
   /** What the access key may do. */
   keyScope(): Promise<AccessKeyScope>
+  /** Issuer, format and store of the credentials in the key's scope, when the key may read them. */
+  listCredentials(): Promise<CredentialListing>
   health(): Promise<{ ok: boolean; detail: string }>
 }
 
