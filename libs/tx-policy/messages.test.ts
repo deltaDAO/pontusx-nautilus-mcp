@@ -77,3 +77,12 @@ describe('evaluateMessage', () => {
     denied({}, /empty/)
   })
 })
+
+it('accepts a current wallet-api2 publisher proof only for the configured chain and exact signed text', () => {
+  const date = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
+  const message = ['Pontus-X DDO signing v1', 'chainId: 11155420', 'did: ' + assetDid,
+    'payloadSha256: ' + '00'.repeat(32), 'issuedAt: ' + date].join('\n')
+  assert.deepEqual(evaluateMessage({ message }, wallet, 11155420), { allowed: true, kind: 'ddo-address-proof' })
+  assert.equal(evaluateMessage({ message }, wallet, 1).allowed, false)
+  assert.equal(evaluateMessage({ message: message + '\n' }, wallet, 11155420).allowed, false)
+})

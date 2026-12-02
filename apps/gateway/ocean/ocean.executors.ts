@@ -295,7 +295,7 @@ export class OceanExecutors {
     const input = job.input as unknown as EditInput
     const nautilus = await this.instance(ctx)
     const asset = await this.assetOf(nautilus, input.did)
-    const builder = new AssetBuilder(asset)
+    const builder = new AssetBuilder(asset).setIssuer(await this.nautilus.ddoSigner().getIssuer())
     if (input.name) builder.setName(input.name)
     if (input.description) builder.setDescription(input.description)
     if (input.author) builder.setAuthor(input.author)
