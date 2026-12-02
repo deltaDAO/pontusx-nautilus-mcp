@@ -1,0 +1,102 @@
+Norderstedt sensor data | Live demo presenter script
+
+Opening question for the audience
+What was the highest temperature measured in Norderstedt, and when did the
+station record it? First analyze a downloaded file. Then ask a remote node
+the same question using an approved application and compare the answers.
+
+Paste this into Codex to start a fresh live run:
+“Run the seven steps in demo/norderstedt-recipe.txt with me, starting at step 1.
+Pause after each step so I can show the audience what happened. For every write,
+give me the fresh admin approval link and wait. Use the DIDs and job IDs returned
+in this run. After each publication, show its portal link.”
+
+1. Show the source and identify the participant
+   Open the exact revision of the CSV used in the verified run:
+   https://raw.githubusercontent.com/deltaDAO/files/3dbed2322b4f2a5d70178e03f24fd1c15576e887/example_datasets/example_sensor_data.csv
+   Point out sensor_id, timestamp and temperature_celsius. Ask Codex to run
+   whoami, verify_gaiax_participant and list_compute_envs. Show the publisher,
+   the credential check and the free, network-isolated compute environment.
+
+2. Publish the download dataset and its access policy
+   Ask Codex to publish the CSV as “Norderstedt weather observations — download
+   demo” with an access service and a fixed price of 1 devEURAU. Use these
+   settings for both dataset publications:
+     Author and copyright holder: deltaDAO AG
+     License: https://creativecommons.org/publicdomain/zero/1.0/legalcode.txt
+     Participant credential: https://delta-dao.com/.well-known/40_gx_legalperson_deltaDAO.jwt
+     Tag: cooperants
+     Allowed ETH addresses: all
+     Verified access: Gaia-X Participant
+     Order validity: 600 seconds
+   Open the confirmation as admin and show the terms before approving. Poll
+   get_job, open the returned DID in the portal and inspect the indexed DDO.
+   Show the access service, the wildcard address alongside the participant
+   requirement, and the SSI wallet proof (issuer did:web:delta-dao.com, PS256).
+
+3. Discover, download and independently analyze the CSV
+   Ask Codex to search_assets for Norderstedt, match the DID from step 2 and
+   inspect it with get_asset. Call access_asset on its access service. Show
+   the order price, approve and follow get_job to the Nextcloud inbox.
+   Ask: “Read the delivered CSV. Filter for WS_Norderstedt_01, calculate the
+   maximum temperature, and show every timestamp tied for that maximum.”
+   Show the downloaded rows and keep this answer on screen for step 6.
+
+4. Publish the application and the compute-only dataset
+   Show demo/temperature_max_finder.py. It reads a CSV from /data/inputs and
+   writes temperature-maximum.json. Use the tested application source:
+   https://fuchsia-characteristic-haddock-378.mypinata.cloud/ipfs/QmZfu4UNkAZ1trPTH7FVExsEAW3dzZu4QFKz2MjNku2R6C
+   Ask Codex to publish Temperature Max Finder as type algorithm, with a free
+   access service for the demo wallet and compute environment consumer address.
+   Use Python, version 1.0, entrypoint 'python $ALGO', image python:3.13-slim,
+   checksum sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7.
+   Approve, wait for indexing and copy its algorithm DID.
+   Publish the step 1 CSV again as “Norderstedt weather observations — compute
+   demo”. Use a single free compute service, the dataset policy from step 2,
+   and trustedAlgorithmDids containing only the new algorithm DID. Approve.
+   In the indexed DDO, show the service type, algorithm DID, file and container
+   checksums, and that raw algorithms and network access are disabled.
+
+5. Run the remote computation
+   Ask Codex to call start_compute with the new compute dataset and algorithm
+   DIDs, the free computeEnv from step 1 and free=true. Show the quote and
+   approve. The verified run quoted zero for both orders and compute resources;
+   new on-chain orders require gas. Poll get_job for the node job ID, then
+   get_compute_status using that node ID until outputs.tar is available.
+
+6. Reveal and compare the result
+   Ask Codex to call get_compute_result, show its delivery approval and approve.
+   Follow get_job, open the delivered archive from the Nextcloud inbox and read
+   temperature-maximum.json. Compare the observation count, maximum, station
+   and every tied timestamp with the independent analysis from step 3.
+   Verified answer: 138 observations, 13.8 °C at WS_Norderstedt_01 on
+   2025-04-08 at 13:40, 13:50, 14:00 and 14:10.
+
+7. Show the audit trail
+   Ask Codex to run audit_query for each gateway job ID from this run. Show
+   requested, confirmed and succeeded in order for publication, compute start
+   and result delivery. Link the start job to its order transaction hashes and
+   node job ID, then show that same node ID on the delivery record. Finish
+   with the delivered result beside the independently calculated answer.
+
+Portal links from the verified run
+Download dataset: https://portal.delta-dao.com/asset/did:ope:e275b0d72c5343016f586158c1af20bcb59e004d1709baafcc41ad936371f9cd
+Temperature Max Finder: https://portal.delta-dao.com/asset/did:ope:07638ad3b29c1756bd0acaddec0aa1d031b536929ac41ef65de1e14aece0909e
+Compute-only dataset: https://portal.delta-dao.com/asset/did:ope:8e2395869656dd4cfdba707a17b49548b401210cbe1e5ead498492c3eceb7855
+
+Verified demo run, 2026-12-02
+
+The delivered temperature-maximum.json matched the downloaded CSV across all
+138 observations, including the station and all four timestamps listed in step 3.
+Nextcloud file: Data Space - Inbox/admin/compute-124e98a0f3b4-outputs.tar
+Archive SHA-256: 9fd4325f9f6324dc4611b320ff84c314881cd1b236a5a2ed7f26442bb920ac20
+Ocean node job: 0x0fa54ff4a17675f43b501ecc58c8598887fb5ded4aff647d9e95eaca873fa693-c4b96c7acf34141f27994157f0f0523b6ba6744451099b4c45c9124e98a0f3b4
+Compute order transaction hashes:
+  0xde81b589a222fa104f4385f3e44002922a434cc4cad0a5bb0eefe03025a673b9
+  0xa2faac0a40500be954db34ec8bcc92342681d723ea35bc8264e38c5c8205a9b5
+
+Operation            Gateway job ID                         Audit sequence (requested / confirmed / succeeded)
+Publish application  c99103f0-ae7a-419a-bdc3-039515147693   338 / 340 / 350
+Publish dataset      a97aaead-e4d6-4751-b818-46551e193e0a   352 / 354 / 364
+Start compute        307fdd1b-33d6-43dc-9caa-eb86998e17e7   369 / 372 / 377
+Deliver result       2b8a3c6f-2b4b-43cb-acf2-f6be0edeb31a   383 / 385 / 386

@@ -6,6 +6,8 @@ import {
   FileObjectType,
   FileTypes,
   getDid,
+  getCredentials,
+  getServices,
   getMetadata,
   LifecycleStates,
   type Nautilus,
@@ -62,7 +64,7 @@ import {
   safeFileName
 } from './ocean-helpers.js'
 import type { AccessInput, ComputeInput, EditInput, PublishInput, RevokeInput, SetPriceInput } from './ocean.schemas.js'
-import type { PublishPrepared } from './ocean.tools.js'
+import { allowedAddressesOf, type PublishPrepared } from './ocean.tools.js'
 
 const INDEXER_WAIT = { timeoutMs: 180_000 }
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -74,6 +76,13 @@ function publishTxHashes(result: PublishResponse): string[] {
 }
 
 /** The Ocean job executors, one per job kind. They run in the queue worker only. */
+function applyParticipantPolicy(builder: AssetBuilder): void {
+  builder.removeSsiPolicyV2().addSsiPolicyV2({
+    version: '2', dcql: { credentials: [] }, vcPolicies: ['signature', 'expiration', 'not_before', 'revocation'],
+    gaiax: { requireCompliance: true, minLabelLevel: 'SC' }
+  })
+}
+
 @Injectable()
 export class OceanExecutors {
   constructor(
@@ -134,7 +143,7 @@ export class OceanExecutors {
     }
 
     try {
-      const service = new ServiceBuilder<ServiceTypes, FileTypes.URL>({
+      const serviceBuilder = new ServiceBuilder<ServiceTypes, FileTypes.URL>({
         serviceType: input.serviceType === 'compute' ? ServiceTypes.COMPUTE : ServiceTypes.ACCESS,
         fileType: FileTypes.URL
       })
@@ -143,10 +152,13 @@ export class OceanExecutors {
         .setTimeout(input.timeoutSeconds)
         .addFile(file)
         .setPricing(await this.pricing(nautilus, input))
-        .build()
+      if (input.trustedAlgorithmDids) {
+        serviceBuilder.allowRawAlgorithms(false).addTrustedAlgorithms(input.trustedAlgorithmDids.map(did => ({ did })))
+      }
+      const service = serviceBuilder.build()
 
       const builder = new AssetBuilder()
-        .setType('dataset')
+        .setType(input.algorithm ? 'algorithm' : 'dataset')
         .setName(input.name)
         .setDescription(input.description)
         .setAuthor(input.author)
@@ -155,6 +167,13 @@ export class OceanExecutors {
         .addService(service)
         .setOwner(wallet)
         .addCredentialAddresses(CredentialListTypes.ALLOW, input.allowedAddresses)
+      if (input.copyrightHolder) builder.setCopyrightHolder(input.copyrightHolder)
+      if (input.participantCredentialUrl) builder.setProvidedBy(input.participantCredentialUrl)
+      if (input.verifiedAccess) {
+        applyParticipantPolicy(builder)
+        builder.setCredentialMatchRules({ match_allow: 'all' })
+      }
+      if (input.algorithm) builder.setAlgorithm(input.algorithm)
       if (input.tags.length) builder.addTags(input.tags)
       if (input.prepared.expectedSha256)
         builder.addAdditionalInformation({
@@ -165,7 +184,10 @@ export class OceanExecutors {
 
       let result: PublishResponse
       try {
-        result = await nautilus.publish(builder.build(), { waitForIndexer: INDEXER_WAIT })
+        const asset = builder.build()
+        result = input.prepared.resumeNft
+          ? await nautilus.completePublish(input.prepared.resumeNft, asset, { waitForIndexer: INDEXER_WAIT })
+          : await nautilus.publish(asset, { waitForIndexer: INDEXER_WAIT })
       } catch (error) {
         // Mined but not indexed (yet): the asset exists.
         const published = (error as { published?: PublishResponse }).published
@@ -300,6 +322,26 @@ export class OceanExecutors {
     if (input.description) builder.setDescription(input.description)
     if (input.author) builder.setAuthor(input.author)
     if (input.license) builder.setLicense(input.license)
+    if (input.copyrightHolder) builder.setCopyrightHolder(input.copyrightHolder)
+    if (input.participantCredentialUrl) builder.setProvidedBy(input.participantCredentialUrl)
+    if (input.licenseDocumentUrl) {
+      const url = input.licenseDocumentUrl
+      builder.setLicense({ name: url, licenseDocuments: [{ name: url, fileType: 'text/plain', sha256: '', mirrors: [{ type: 'url', method: 'get', url }] }] })
+    }
+    if (input.verifiedAccess === 'Gaia-X Participant') {
+      applyParticipantPolicy(builder)
+      if (input.allowAllEthAddresses) {
+        builder.removeCredentialAddresses(CredentialListTypes.ALLOW, allowedAddressesOf(getCredentials(asset)))
+          .addCredentialAddresses(CredentialListTypes.ALLOW, ['*'])
+          .setCredentialMatchRules({ match_allow: 'all' })
+      }
+    }
+    if (input.accessDuration) {
+      const { serviceId, seconds } = input.accessDuration
+      if (!getServices(asset).some(s => s.id === serviceId && s.type === 'access'))
+        throw new OceanToolError('the confirmed access service is no longer available')
+      builder.addService(new ServiceBuilder({ asset, serviceId }).setTimeout(seconds).build())
+    }
     if (input.addTags?.length) builder.addTags(input.addTags)
     if (input.addAllowedAddresses?.length) builder.addCredentialAddresses(CredentialListTypes.ALLOW, input.addAllowedAddresses)
     if (input.removeAllowedAddresses?.length)
