@@ -147,6 +147,31 @@ describe('WaltIdIntegration (wallet-api2 with an access key)', () => {
     assert.deepEqual(events[0].credentialIds, ['cred-1'])
   })
 
+  it('refuses an untrusted node in prepare, before nautilus opens a session or a token is asked', async () => {
+    const { service, fake, events } = setup({}, user)
+    const node = { nodeUri: 'https://other.example.com' } as OceanNodeClient
+    const context = { asset: { id: 'did:ope:x' }, serviceId: 'svc-1', consumerAddress: WALLET, node } as never
+    await assert.rejects(service.credentialProvider().prepare!(context), /not a trusted node/)
+    assert.equal(fake.options, undefined, 'the key is not even loaded')
+    assert.equal(events[0].outcome, 'denied')
+    assert.equal(events[0].requestId, 'req-1')
+  })
+
+  it('reuses the key scope for a short while, and asks again after a failure', async () => {
+    const { service, fake } = setup()
+    let asked = 0
+    fake.account = async () => {
+      asked++
+      if (asked === 1) throw new Error('rate_limited')
+      return account()
+    }
+    await assert.rejects(service.keyScope(), /rate_limited/)
+    await service.keyScope()
+    await service.keyScope()
+    await service.health()
+    assert.equal(asked, 2)
+  })
+
   it('reports the key scope and a healthy key', async () => {
     const { service } = setup()
     const scope = await service.keyScope()

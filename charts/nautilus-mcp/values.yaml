@@ -95,8 +95,9 @@ gateway:
     BAO_KV_MOUNT: nautilus-secrets
     PAYMENT_TOKEN: ""
     # The escrow paid compute funds, only when the node quotes one other than ocean.js 10's
-    # default for the chain (e.g. a pontusx-node still on Escrow v1 on OP Sepolia). Add it to
-    # the signer policy's `escrows` too.
+    # default for the chain. pontusx-node on OP Sepolia still quotes the v1 EnterpriseEscrow
+    # 0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02 (the signer's defaults allow it). A signer
+    # policy file that sets `escrows` must list it.
     ESCROW_ADDRESS: ""
     MAX_PER_ORDER: "0"
     MAX_PER_USER_DAY: "0"

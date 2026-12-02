@@ -2,6 +2,7 @@ import {
   type AccessKeyAccount,
   AccessKeyTokenSource,
   type CredentialChallenge,
+  CredentialPresentationError,
   type CredentialProvider,
   type WalletApi2AccessKeyOptions,
   WalletApi2CredentialProvider
@@ -21,6 +22,7 @@ import {
   type WalletSigner,
   type WaltIdService
 } from '../../contracts.js'
+import { nodeTrusted } from './allowlist.js'
 import {
   actorFor,
   guardChallenge,
@@ -32,6 +34,12 @@ import {
 
 /** An access key that ends within this many days is reported by `health()`. */
 const EXPIRY_WARNING_DAYS = 14
+/**
+ * How long `keyScope()` reuses the key's scope. `check()` asks the gateway every time and
+ * clears nautilus's memory of refusals, so an agent looping on `list_credentials` would
+ * otherwise send the key to the wallet gateway on every call.
+ */
+const SCOPE_TTL_MS = 30_000
 
 export type AccessKeyProvider = WalletApi2CredentialProvider & { readonly tokenSource: AccessKeyTokenSource }
 
@@ -51,6 +59,7 @@ export type AccessKeyProvider = WalletApi2CredentialProvider & { readonly tokenS
 export class WaltIdIntegration implements WaltIdService, OnModuleDestroy {
   private readonly policy: PresentationPolicy
   private inner?: Promise<AccessKeyProvider>
+  private scope?: { value: Promise<AccessKeyScope>; until: number }
 
   constructor(
     @Inject(GATEWAY_CONFIG) private readonly config: GatewayConfig,
@@ -100,7 +109,22 @@ export class WaltIdIntegration implements WaltIdService, OnModuleDestroy {
 
   credentialProvider(): CredentialProvider {
     return {
+      // Before nautilus opens a session at the node: an untrusted node gets no session and no token.
       prepare: async (context) => {
+        if (!nodeTrusted(context.node.nodeUri, this.policy.trustedNodes)) {
+          const call = this.signer.currentCallContext()
+          const reason = `The node ${context.node.nodeUri} is not a trusted node (TRUSTED_NODES); no credentials are presented for it.`
+          await this.audit.record({
+            action: 'credential.presented',
+            outcome: 'denied',
+            principal: call ? { sub: call.onBehalfOf.sub, username: call.onBehalfOf.username, clientId: 'worker' } : undefined,
+            requestId: call?.requestId,
+            did: context.asset.id,
+            args: { serviceId: context.serviceId, nodeUrl: context.node.nodeUri },
+            detail: reason
+          })
+          throw new CredentialPresentationError(reason, undefined, 'request-invalid')
+        }
         const inner = await this.provider()
         await inner.prepare(context)
       },
@@ -160,9 +184,17 @@ export class WaltIdIntegration implements WaltIdService, OnModuleDestroy {
 
   // #region key scope
 
-  async keyScope(): Promise<AccessKeyScope> {
-    const inner = await this.provider()
-    return toScope(await inner.tokenSource.check())
+  /** What the key may do, asked at most every SCOPE_TTL_MS; a failure is not reused. */
+  keyScope(): Promise<AccessKeyScope> {
+    const now = Date.now()
+    if (this.scope && this.scope.until > now) return this.scope.value
+    const value = (async () => toScope(await (await this.provider()).tokenSource.check()))()
+    const entry = { value, until: now + SCOPE_TTL_MS }
+    this.scope = entry
+    value.catch(() => {
+      if (this.scope === entry) this.scope = undefined
+    })
+    return value
   }
 
   async health(): Promise<{ ok: boolean; detail: string }> {

@@ -49,8 +49,8 @@ export const gatewayConfigSchema = z
     OCEAN_NODE_URL: url,
     /**
      * The escrow contract paid compute funds, when the node quotes one other than the chain's
-     * default in ocean.js 10 (e.g. a pontusx-node still on Escrow v1 on OP Sepolia). Add the
-     * same address to the signer's POLICY_FILE `escrows`.
+     * default in ocean.js 10 (e.g. a pontusx-node still on Escrow v1 on OP Sepolia). The
+     * signer must allow it too: its OP Sepolia defaults include the v1 escrows.
      */
     ESCROW_ADDRESS: address.optional(),
     /** Nodes the gateway may publish to and present credentials for. Defaults to OCEAN_NODE_URL. */

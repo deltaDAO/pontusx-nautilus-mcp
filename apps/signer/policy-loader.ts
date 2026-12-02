@@ -23,7 +23,8 @@ export function loadPolicy(chainId: number, policyFile?: string): TxPolicyConfig
     factory: pick('ERC721Factory')[0] ?? '',
     fixedRateExchanges: pick('FixedPrice', 'FixedPriceEnterprise'),
     dispensers: pick('Dispenser'),
-    escrows: pick('Escrow', 'EnterpriseEscrow'),
+    // v2 from the address book, plus the v1 escrows nodes still quote on this chain.
+    escrows: [...pick('Escrow', 'EnterpriseEscrow'), ...(knownNetwork(chainId)?.legacyEscrows ?? [])],
     // OCEAN from the address book, plus the network's default payment token (devEURAU on
     // OP Sepolia), so approvals to recognised spenders are possible in it.
     paymentTokens: [...pick('Ocean'), ...(knownNetwork(chainId)?.paymentToken ? [knownNetwork(chainId)!.paymentToken!.address] : [])],

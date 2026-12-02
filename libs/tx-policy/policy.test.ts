@@ -242,5 +242,8 @@ describe('OP Sepolia defaults', () => {
     const config = loadPolicy(11155420)
     assert.ok(config.escrows.includes('0x8bA04715B1b210f710426b21A29887EEd4EA6751'), 'Escrow v2')
     assert.ok(config.escrows.includes('0x1706DF1f2d93558D1d77bEd49ccdB8B88fAfC306'), 'EnterpriseEscrow v2')
+    // pontusx-node (contracts 2.x) still quotes the v1 EnterpriseEscrow.
+    assert.ok(config.escrows.includes('0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02'), 'EnterpriseEscrow v1')
+    assert.equal(compilePolicy(config).fixed.get('0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02'), 'escrow')
   })
 })

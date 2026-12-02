@@ -23,7 +23,7 @@ export interface ParticipantCheck {
 /**
  * A DCQL query id for a credential type: `[A-Za-z0-9_-]`, at most 64 characters, and never
  * one of the ids the node reserves for its own Gaia-X queries (`gx_compliance`,
- * `gx_legal_person`, `gx_service_offering`), which the `vc_` prefix rules out.
+ * `gx_legal_person`, `gx_service_offering`), which the `vc<index>_` prefix rules out.
  */
 export function queryIdFor(type: string, index: number): string {
   const name = type.replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'credential'
