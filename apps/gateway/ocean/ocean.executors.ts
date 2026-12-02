@@ -318,13 +318,10 @@ export class OceanExecutors {
     if (input.name) builder.setName(input.name)
     if (input.description) builder.setDescription(input.description)
     if (input.author) builder.setAuthor(input.author)
-    if (input.license) builder.setLicense(input.license)
+    const license = input.licenseDocumentUrl ?? input.license
+    if (license) builder.setLicense(license)
     if (input.copyrightHolder) builder.setCopyrightHolder(input.copyrightHolder)
     if (input.participantCredentialUrl) builder.setProvidedBy(input.participantCredentialUrl)
-    if (input.licenseDocumentUrl) {
-      const url = input.licenseDocumentUrl
-      builder.setLicense({ name: url, licenseDocuments: [{ name: url, fileType: 'text/plain', sha256: '', mirrors: [{ type: 'url', method: 'get', url }] }] })
-    }
     if (input.verifiedAccess === 'Gaia-X Participant') {
       applyParticipantPolicy(builder)
       if (input.allowAllEthAddresses) {

@@ -50,3 +50,9 @@ test('one edit removes wildcard access and grants the explicit confirmed list', 
   await assert.rejects(() => edit({ removeAllowedAddresses: ['*'] }, ['*']), /allow list would become empty/)
   assert.equal(editInputSchema.safeParse({ did, addAllowedAddresses: ['*'] }).success, false)
 })
+
+test('editing a license URL uses the plain license representation', async () => {
+  const url = 'https://org.example/terms.pdf'
+  const ddo = await edit({ licenseDocumentUrl: url })
+  assert.equal(ddo.metadata.license, url)
+})
