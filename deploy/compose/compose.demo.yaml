@@ -1,0 +1,16 @@
+services:
+  openbao:
+    depends_on: !reset {}
+  openbao-setup:
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        bao secrets list | grep -q '^nautilus-secrets/' || bao secrets enable -path=nautilus-secrets kv-v2
+        sed -e 's/__KV_MOUNT__/nautilus-secrets/g' -e 's/__SECP_MOUNT__/secp/g' /deploy/openbao/policies/gateway.hcl | bao policy write nautilus-mcp-gateway -
+        umask 077
+        bao token create -orphan -period=24h -policy=nautilus-mcp-gateway -no-default-policy -field=token > /tokens/gateway/token
+        chmod 0444 /tokens/gateway/token
+  signer:
+    environment:
+      BAO_TOKEN_FILE: !reset null

@@ -10,6 +10,8 @@ The agent can then read freely, but every write or payment is queued, shown to t
 a confirmation page, and only signed after they approve it. Signing happens in a separate
 signer process that holds the organisation wallet and refuses anything outside its policy.
 
+**Setting up the local demo?** Follow the [local demo setup guide](deploy/compose/README.md) to start the gateway with a funded test wallet, Pinata and a local transaction signer.
+
 **Contents:** [How it works](#how-it-works) · [MCP tools](#mcp-tools) ·
 [Architecture](#architecture) · [Repository layout](#repository-layout) ·
 [Local development](#local-development) · [Full stack with docker compose](#full-stack-with-docker-compose) ·
@@ -314,7 +316,7 @@ has no rights; turn on only these:
 - **Answer requests that are not bound to a consumer address**, only when agents buy Gaia-X
   gated assets: today's nodes send Gaia-X (`jwt_vc_json`) requests without that binding. Turn
   it off once the nodes send bound requests.
-- Not **Sign DDOs**: the gateway signs DDOs with the organisation wallet through the signer.
+- **Sign DDOs** for publishers. The organisation SSI wallet signs the DDO and the transaction signer signs the address-binding challenge.
 - An **IP allowlist** with the cluster's egress addresses, and an expiry.
 
 The wallet UI shows the key once. Store it in the Secret straight away. To rotate, rotate the
@@ -414,7 +416,7 @@ pnpm cli doctor                                                   # local build
 ## DDO storage (IPFS or your own S3)
 
 Every publish needs a place for the DDO. In nautilus v2 the gateway signs the DDO as a
-credential (through the signer), has the ocean-node encrypt it into an envelope, and stores
+credential through the organisation SSI wallet, has the ocean-node encrypt it into an envelope, and stores
 that envelope in a **remote store**. On chain, `setMetaData` records only a node-encrypted
 pointer to it and its sha256. The ocean-node's indexer later fetches the envelope from the
 store; an asset whose envelope the node cannot fetch never appears in search.
