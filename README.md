@@ -2,7 +2,7 @@
 
 An [MCP](https://modelcontextprotocol.io) server that lets AI agents (Claude, or any other
 MCP host) search, publish, buy and run compute on Ocean Enterprise assets through
-[nautilus](https://github.com/deltaDAO/nautilus) (`@deltadao/nautilus` 2.0.0-beta.3), on
+[nautilus](https://github.com/deltaDAO/nautilus) (`@deltadao/nautilus` 2.0.0-beta.4), on
 behalf of the people in an organisation.
 
 A user connects their agent to the gateway and signs in with the organisation's Keycloak.
@@ -29,7 +29,12 @@ Main properties:
 - **human confirmation** of every write and spend, and an **audit trail** that names the
   Keycloak user behind every operation;
 - **Nextcloud** as the data source and delivery inbox, and **Gaia-X** participant
-  credentials presented from walt.id only to allowlisted verifiers.
+  credentials presented from the organisation's walt.id wallet-api2, with an access key the
+  organisation's admin issued on the wallet UI, only to allowlisted verifiers.
+
+Nodes must run the native SSI module (pontusx-node: ocean-node with walt.id verifier-api2).
+Nodes with a policy server (OceanProtocolEnterprise ocean-node) need nautilus 2.0.0-beta.3 and
+an earlier release of this gateway.
 
 Defaults: **OP Sepolia** (chain id 11155420, RPC `https://sepolia.optimism.io`) is the default
 network, and paid operations default to **devEURAU**
@@ -71,8 +76,8 @@ approve in the browser before anything is signed or paid.
 | `list_compute_envs` | `ocean:read` | Compute-to-Data environments of the node, with resources, fees and queue state. |
 | `get_compute_status` | `ocean:read` | Status and result list of a compute job started by the organisation wallet. |
 | `nextcloud_browse` | `ocean:read` | Lists the Nextcloud publish folder (metadata only). |
-| `list_credentials` | `ocean:read` | Verifiable credentials in the organisation's walt.id wallet (ids, types, issuer, validity). |
-| `verify_gaiax_participant` | `ocean:read` | Checks the organisation's Gaia-X participant credentials and returns pass/fail checks. |
+| `list_credentials` | `ocean:read` | What the organisation's wallet access key may present: credential ids in its scope, the wallet it acts from, its rights and expiry. |
+| `verify_gaiax_participant` | `ocean:read` | Checks that the access key can present for Gaia-X gated assets and returns pass/fail checks. |
 | `request_secret` | `ocean:publish` | Asks the user to enter a secret on a gateway page; returns a `secretRef`. |
 | `list_secrets` | `ocean:publish` | The user's secret references with status and allowed origins (never values). |
 | `publish_asset` | `ocean:publish` | **confirm.** Publishes a Nextcloud file or URL as an asset with an access or compute service, free or fixed price. |
@@ -96,7 +101,7 @@ Agent host ──OAuth 2.1 (customer Keycloak)──▶ gateway  (apps/gateway, 
                                                 ├─ job queue in Postgres (one signed write at a time per wallet)
                                                 │    worker ─mTLS─▶ signer (apps/signer, 1 replica, tx policy)
                                                 │                     └─▶ OpenBao secp256k1 plugin (sign)
-                                                │    worker ───────▶ walt.id route-allowlist proxy ─▶ walt.id
+                                                │    worker ─access key (DPoP)─▶ wallet UI /api/gateway ─▶ wallet-api2
                                                 ├─ secrets ──────▶ OpenBao KV v2 (nautilus-secrets, KV only)
                                                 ├─ Nextcloud (service account, publish folder, user inboxes)
                                                 └─ audit_events (INSERT-only role, hash chain, OpenBao anchor)
@@ -107,7 +112,7 @@ Agent host ──OAuth 2.1 (customer Keycloak)──▶ gateway  (apps/gateway, 
 | `apps/gateway` | MCP endpoint, OAuth resource server, web pages, queue workers. Holds **no** signing credential. | Deployment + HPA + PDB, the only Ingress |
 | `apps/signer` | `/api/v1` signer (signer-server compatible). Enforces the transaction policy (contracts, selectors, value and daily caps, message templates), authorises callers by `azp`, mTLS only. | Deployment, `replicas: 1`, `strategy: Recreate`, ClusterIP |
 | OpenBao | Holds the wallet key inside the secp256k1 plugin; KV v2 for the gateway's secrets. | Existing instance or the bundled official chart (HA Raft, 3 replicas) |
-| walt.id proxy | nginx that lets through only web3 login, session, wallet/credential/DID lists, credential import and the four presentation-exchange calls. Key export/sign and everything else are denied. | Optional Deployment |
+| Wallet UI API gateway | The organisation's wallet UI (deltaDAO/pontusx-wallet-ui) serves `/api/gateway`. It exchanges the access key for 10-minute DPoP-bound tokens and lets those reach only the account, wallet list and presentation routes of wallet-api2. | Run by the wallet operator, not by this chart |
 | Postgres | Jobs, secret metadata, shares, the audit log. Roles `nautilus_app`, `audit_writer` (INSERT only), `audit_reader`. | External, or an optional CloudNativePG cluster |
 
 Both apps come from **one image** (`Dockerfile`): the gateway is the default command, the
@@ -208,7 +213,9 @@ What the stack does for you:
 - The signer uses `KEY_BACKEND=local` with `SIGNER_LOCAL_PRIVATE_KEY` by default. To sign
   with the OpenBao key instead, set `SIGNER_KEY_BACKEND=openbao` and add
   `WALLET_ADDRESS_FILE: /run/bao/wallet-address` to the signer's environment.
-- The gateway is not on the walt.id network; it reaches walt.id only through `waltid-proxy`.
+- The organisation wallet is external: `PONTUSX_WALLET_URL` (an `https://` wallet UI) and the
+  access key in `PONTUSX_ACCESS_KEY`, which `init-secrets.sh` writes to a file the gateway
+  reads as `PONTUSX_ACCESS_KEY_FILE`.
 
 Manual steps (once):
 1. **Nextcloud service account and folders.** Group folders need the app store:
@@ -224,12 +231,19 @@ Manual steps (once):
    Put the app password into `NEXTCLOUD_APP_PASSWORD` in `.env` and
    `docker compose up -d gateway`. Without the app store, create a shared folder
    "Data Space - Publish" owned by `ocean-publisher` instead.
-2. **walt.id wallet.** `WALTID_WALLET_ID` is optional; set it when the organisation's
-   walt.id account has more than one wallet (wallet-api `GET /wallet-api/wallet/accounts/wallets`
-   after a web3 login lists them).
-3. **ocean-node / policy-server.** The stack uses the external testnet node in
-   `OCEAN_NODE_URL`. A commented-out local `ocean-node` service is in the compose file.
-   Note that an external node cannot fetch files from the local Nextcloud.
+2. **Access key.** Use a dedicated development key, never the production one: the stack keeps
+   it in plain text in `.env` and `secrets/`, next to dev users and plain HTTP. An admin
+   creates it on the wallet UI's Access keys page for a test organisation or test wallet
+   (rights as in [Organisation wallet and access key](#organisation-wallet-and-access-key)),
+   with only the test credentials you need, a short expiry and an IP allowlist with your
+   machine's egress address. Put it into `PONTUSX_ACCESS_KEY` in `.env`, with
+   `PONTUSX_WALLET_URL`. Run `doctor`: the `wallet (access key)` row shows the key, its wallet
+   and its credentials.
+3. **pontusx-node.** The stack uses the external testnet node in `OCEAN_NODE_URL`, which must
+   run the native SSI module. Set `TRUSTED_VERIFIERS` to its verifier host
+   (`status.ssi.verifierPublicHost` in the node's status). A commented-out local `ocean-node`
+   service is in the compose file. Note that an external node cannot fetch files from the
+   local Nextcloud.
 
 Connect an agent host, e.g. Claude Code:
 
@@ -241,8 +255,8 @@ and give it the skill in [`skill/SKILL.md`](skill/SKILL.md).
 
 ### Testing on OP Sepolia with an existing funded key
 
-Use this when you already have a funded OP Sepolia key whose address already has a walt.id
-wallet and Gaia-X credentials bound to it. The OpenBao plugin has no import (on purpose), so
+Use this when you already have a funded OP Sepolia key whose address has an organisation
+wallet in the wallet UI, with Gaia-X credentials in it. The OpenBao plugin has no import (on purpose), so
 an existing key is used with the signer's **local** key backend, which is for development
 only.
 
@@ -251,8 +265,9 @@ only.
    - `CHAIN_ID=11155420` and `RPC_URL=https://sepolia.optimism.io` (the defaults), or your
      own OP Sepolia RPC.
    - `OCEAN_NODE_URL` (and `TRUSTED_NODES`): an ocean-node that indexes OP Sepolia.
-   - `WALTID_URL` and `WALTID_DID`: your hosted walt.id wallet and the organisation's DID;
-     `TRUSTED_VERIFIERS` and `GAIAX_TRUSTED_ISSUERS` for the Gaia-X presentation.
+   - `PONTUSX_WALLET_URL` and `PONTUSX_ACCESS_KEY`: the wallet UI and a development access key
+     (see the compose manual step 2) acting from the wallet of the key's address; `TRUSTED_VERIFIERS` and `GAIAX_TRUSTED_ISSUERS` for
+     the Gaia-X presentation.
    - The [DDO store](#ddo-storage-ipfs-or-your-own-s3): with IPFS, `IPFS_UPLOAD_URL`,
      `IPFS_UPLOAD_AUTHORIZATION` and `IPFS_GATEWAY_URL` (the node's own `IPFS_GATEWAY`), or the
      `S3_*` keys with `REMOTE_STORE=s3`.
@@ -262,7 +277,15 @@ only.
    (`SIGNER_POLICY_FILE`): up to 100 transactions per day, no native value, and approvals of
    up to 100 devEURAU per day. Paid compute pays through escrow; add the payee addresses of the
    compute environments you use to `escrowPayees`, otherwise the signer refuses the escrow
-   transactions.
+   transactions. An escrow authorisation must also name a payment token and stay within the
+   escrow caps (see `POLICY_FILE` in the [configuration reference](#configuration-reference)).
+   The signer knows the Escrow v2 contracts of `@oceanprotocol/contracts` 3.2 (the ones
+   ocean.js 10 uses on OP Sepolia) and OP Sepolia's v1 escrows, which pontusx-node (on
+   contracts 2.x) still quotes, and allows each generation's own `authorize` only.
+   nautilus pays only the escrow it pins, so `.env.example` sets
+   `ESCROW_ADDRESS=0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02` (the v1 EnterpriseEscrow) for
+   pontusx-node on OP Sepolia; compose passes it to the gateway and the signer. Empty it once
+   the node moves to contracts 3.x; a wrong pin refuses paid compute before anything is spent.
 3. `./init-secrets.sh && docker compose up -d --build`, then
    `docker compose run --rm gateway dist/apps/gateway/cli.js doctor`. `DDO store` must be
    green before a publish (it runs the same probe nautilus runs before minting).
@@ -275,12 +298,32 @@ Prerequisites: Kubernetes ≥ 1.27 with a NetworkPolicy-enforcing CNI, cert-mana
 own TLS Secrets), an Ingress controller, Postgres (external or the CloudNativePG operator),
 and OpenBao (existing, or the bundled chart).
 
-**Hosted walt.id (default).** The walt.id wallet with the organisation's Gaia-X credentials
-is hosted by the vendor, behind the vendor's route-allowlist proxy. The customer's cluster
-runs no walt.id and no proxy (`waltidProxy.enabled: false`). Set `WALTID_URL` to the
-vendor's https endpoint. The gateway logs in with the organisation wallet's web3 signature,
-produced by the signer, so no shared secret is needed. See
-`charts/nautilus-mcp/examples/values-hosted-waltid.yaml` and §3.1a of the design doc.
+**Organisation wallet and access key.** The organisation's Gaia-X credentials live in its
+walt.id wallet-api2, behind the organisation's wallet UI. The cluster runs no wallet. Set
+`gateway.config.PONTUSX_WALLET_URL` to the wallet UI and `gateway.secrets.PONTUSX_ACCESS_KEY`
+to a Secret holding an access key, which the gateway reads as a file (§3.1a of the design doc).
+
+### Organisation wallet and access key
+
+An admin of the organisation creates the key on the wallet UI's **Access keys** page. A new key
+has no rights; turn on only these:
+
+- **Acts from**: the organisation wallet of the signer's address (`WALLET_ADDRESS`). The
+  gateway pins that address; a key acting from another wallet is refused.
+- **Present credentials**, with exactly the credentials the assets the agents buy ask for.
+- **Answer requests that are not bound to a consumer address**, only when agents buy Gaia-X
+  gated assets: today's nodes send Gaia-X (`jwt_vc_json`) requests without that binding. Turn
+  it off once the nodes send bound requests.
+- Not **Sign DDOs**: the gateway signs DDOs with the organisation wallet through the signer.
+- An **IP allowlist** with the cluster's egress addresses, and an expiry.
+
+The wallet UI shows the key once. Store it in the Secret straight away. To rotate, rotate the
+key with an overlap and update the Secret: nautilus reads the mounted file again when the
+gateway refuses the old key, so no restart is needed. The gateway names the Keycloak user of
+each job (`sub`) to the wallet as `X-Access-Key-Actor`, so the key's activity on the wallet UI
+shows who caused a presentation; the wallet records it as claimed, not verified. The
+gateway's `/admin/credentials` page and the `list_credentials` tool show the key's scope; the
+credentials themselves are managed on the wallet UI.
 
 **1. Keycloak (existing realm).** Create the three clients, four client roles and the
 audience mappers, either with the CLI (temporary admin credentials, revoke them afterwards):
@@ -322,12 +365,16 @@ Secrets); the chart only references them and mounts them as files:
 | IPFS upload `Authorization` value, e.g. `Bearer <jwt>` (if the uploader needs one) | `gateway.secrets.IPFS_UPLOAD_AUTHORIZATION` |
 | S3 write/read keys (if `REMOTE_STORE=s3`) | `gateway.secrets.S3_*` |
 | RPC URL with API key | `gateway.secrets.RPC_URL`, `signer.secrets.RPC_URL` |
+| Organisation access key (`pxk_...`) from the wallet UI | `gateway.secrets.PONTUSX_ACCESS_KEY` (required) |
 
 **4. Install.** Start from
 [`examples/values-existing-openbao.yaml`](charts/nautilus-mcp/examples/values-existing-openbao.yaml):
-set the image digest, `KEYCLOAK_ISSUER`, `CHAIN_ID`, `PUBLIC_URL`, `OCEAN_NODE_URL`,
+set the image digest, `KEYCLOAK_ISSUER`, `PUBLIC_URL`, `OCEAN_NODE_URL`,
 `NEXTCLOUD_URL`, `signer.config.WALLET_ADDRESS`, the NetworkPolicy peers (ingress
-controller, Postgres, OpenBao, walt.id) and the spend limits.
+controller, Postgres, OpenBao), `PONTUSX_WALLET_URL`, the access key Secret and the spend limits.
+The example targets OP Sepolia (`CHAIN_ID` 11155420, devEURAU) and pins `ESCROW_ADDRESS` to
+the v1 EnterpriseEscrow pontusx-node quotes there (the signer gets the same pin); empty it once
+the node moves to contracts 3.x.
 
 ```sh
 helm upgrade --install nautilus-mcp oci://ghcr.io/deltadao/charts/nautilus-mcp \
@@ -341,7 +388,7 @@ without an image digest or without TLS, and `values.schema.json` rejects secret 
 **5. Verify.**
 
 ```sh
-helm test nautilus-mcp -n nautilus-mcp --logs   # cli.js doctor: OIDC, audience, Nextcloud, OpenBao, walt.id, DDO store, node, RPC, balance
+helm test nautilus-mcp -n nautilus-mcp --logs   # cli.js doctor: OIDC, audience, Nextcloud, OpenBao, wallet access key, DDO store, node, RPC, balance
 ```
 
 Then connect an agent host to `https://mcp.example.com/mcp` and sign in as a test user.
@@ -354,7 +401,7 @@ locally). It reads the same environment variables as the gateway.
 | Command | What it does |
 | --- | --- |
 | `migrate` | Applies the database migrations (`MIGRATION_DATABASE_URL`, else `DATABASE_URL`). |
-| `doctor` | Checks every integration (OIDC, audience, Nextcloud, OpenBao, walt.id, DDO store, node, RPC, balance) and prints a pass/fail table. |
+| `doctor` | Checks every integration (OIDC, audience, Nextcloud, OpenBao, wallet access key, DDO store, node, RPC, balance) and prints a pass/fail table. |
 | `setup keycloak --out FILE` | Creates the clients, roles and audience mappers in an existing realm; client secrets go to `FILE` (mode 0600), never to stdout. |
 | `audit verify` | Re-walks the audit hash chain and compares it with the OpenBao anchor, if set up. |
 | `audit anchor` | Writes the chain head, write-once, to OpenBao KV `<BAO_KV_MOUNT>/audit-anchors/<seq>`. |
@@ -414,7 +461,7 @@ keys go under `config` / `gateway.config` / `signer.config` and secrets under
 | `KEYCLOAK_ISSUER` | both | https URL | **required** |  |  |
 | `KEYCLOAK_GATEWAY_CLIENT_ID` | gateway | string | `nautilus-mcp-gateway` |  |  |
 | `KEYCLOAK_GATEWAY_CLIENT_SECRET` | gateway | string | **required** | yes |  |
-| `KEYCLOAK_MCP_ALLOWED_CLIENTS` | gateway | comma list |  |  | `nautilus-mcp-client`. Clients (`azp`) whose tokens may call `/mcp`; add the client id of each agent host you register. |
+| `KEYCLOAK_MCP_ALLOWED_CLIENTS` | gateway | comma list | `nautilus-mcp-client` |  | Clients (`azp`) whose tokens may call `/mcp`; add the client id of each agent host you register. |
 | `KEYCLOAK_SIGNER_CLIENT_ID` | gateway | string | `nautilus-signer-caller` |  |  |
 | `KEYCLOAK_SIGNER_CLIENT_SECRET` | gateway | string | **required** | yes |  |
 | `SESSION_SECRET` | gateway | string | **required** | yes | 32+ random bytes (base64) encrypting the web-page session cookie. |
@@ -447,10 +494,13 @@ keys go under `config` / `gateway.config` / `signer.config` and secrets under
 | `SIGNER_TLS_CERT` | gateway | string |  |  | mTLS client certificate for gateway -> signer (PEM files). |
 | `SIGNER_TLS_KEY` | gateway | string |  |  | File path. Set by the chart (cert-manager or existing Secret). |
 | `SIGNER_TLS_CA` | gateway | string |  |  | File path. Set by the chart. |
-| `WALTID_URL` | gateway | https URL | **required** |  | The vendor-hosted walt.id endpoint (behind the vendor's route-allowlist proxy), or the in-cluster proxy when `waltidProxy.enabled`. Never an unproxied walt.id. |
-| `WALTID_WALLET_ID` | gateway | string |  |  |  |
-| `WALTID_DID` | gateway | string |  |  |  |
-| `TRUSTED_VERIFIERS` | gateway | comma list | `(empty)` |  | Hosts allowed as openid4vp request_uri / response_uri targets. |
+| `ESCROW_ADDRESS` | gateway | 0x address | the chain's EnterpriseEscrow in Ocean's address data |  | The escrow paid compute funds; it must be the one the node quotes. pontusx-node on OP Sepolia still quotes the v1 EnterpriseEscrow `0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02`, which the compose `.env.example` and the Helm examples set. Empty it once the node moves to contracts 3.x: a wrong pin refuses paid compute before anything is spent. |
+| `ESCROW_ADDRESS` | signer | 0x address | the Helm chart passes `gateway.config.ESCROW_ADDRESS` |  | Give the signer the gateway's pin: the wallet may then fund and authorise only this escrow, and the chain's other known escrows allow only `withdraw` and revoking authorisations. Empty: every escrow of the chain in use. A pin that is no known escrow of the chain (contracts 3.2 or 2.10.0 address book) stops the signer at startup unless `POLICY_FILE` lists it under `escrows` (v2) or `legacyEscrows` (v1). |
+| `PONTUSX_WALLET_URL` | gateway | https URL | **required** |  | The organisation's wallet UI; the gateway uses `<url>/api/gateway`. |
+| `PONTUSX_ACCESS_KEY` | gateway | string | one of these two | yes | The organisation's access key (`pxk_...`). |
+| `PONTUSX_ACCESS_KEY_FILE` | gateway | file path | one of these two |  | A mounted file holding the key (preferred). Passed to nautilus as a path, which reads it again after the key is refused, so a rotated key is picked up without a restart. |
+| `PONTUSX_ORGANIZATION` | gateway | string |  |  | The organisation the key must belong to; checked on every token. |
+| `TRUSTED_VERIFIERS` | gateway | comma list | `(empty)` |  | Hosts the wallet may present to: the request's `request_uri`, `response_uri` and a host-naming `client_id`, and the verifier host the node announces. Entries are `host`, `host:port` or a URL; the port must match, and an entry without one means the scheme's default (443 without a scheme, so `host`, `host:443` and `https://host` are the same). `host:*` allows any port. |
 | `GAIAX_TRUSTED_ISSUERS` | gateway | comma list | `(empty)` |  |  |
 | `GAIAX_CREDENTIAL_TYPES` | gateway | comma list | `gx:LegalPerson` |  |  |
 | `NEXTCLOUD_URL` | gateway | https URL | **required** |  |  |
@@ -466,16 +516,16 @@ keys go under `config` / `gateway.config` / `signer.config` and secrets under
 | `BAO_TOKEN` | both | string |  | yes | Only with `BAO_AUTH=token` (compose development). Kubernetes uses the ServiceAccount token. |
 | `BAO_KV_MOUNT` | gateway | string | `nautilus-secrets` |  |  |
 | `BAO_CA_CERT` | both | string |  |  | File path of the OpenBao CA bundle. Set by the chart. |
-| `PAYMENT_TOKEN` | gateway | 0x address | devEURAU on OP Sepolia |  | Without one, only free assets can be bought. |
+| `PAYMENT_TOKEN` | gateway | 0x address | devEURAU on OP Sepolia (`0xD35141583f374d401fee1BFdDc35910E1D33a588`) |  | Without one, only free assets can be bought. |
 | `MAX_PER_ORDER` | gateway | decimal | `0` |  | Spend limits in payment-token units; checked when a job is queued and again before it runs. |
 | `MAX_PER_USER_DAY` | gateway | decimal | `0` |  |  |
 | `MAX_PER_WALLET_DAY` | gateway | decimal | `0` |  |  |
 | `MAX_PENDING_JOBS_PER_USER` | gateway | integer | `5` |  |  |
 | `JOB_DEADLINE_MINUTES` | gateway | integer | `30` |  |  |
-| `DEADLINE_GRACE_SECONDS` | gateway | integer |  |  | `60`. Wait for an aborted job before the queue continues. |
-| `DOWNLOAD_TIMEOUT_SECONDS` | gateway | integer |  |  | `600`. Overall timeout of a download into Nextcloud. |
-| `MAX_DOWNLOAD_BYTES` | gateway | integer |  |  | `5368709120`. Also capped by the size the asset declares. |
-| `NEXTCLOUD_UPLOAD_TIMEOUT_SECONDS` | gateway | integer |  |  | `900`. |
+| `DEADLINE_GRACE_SECONDS` | gateway | integer | `60` |  | Wait for an aborted job before the queue continues. |
+| `DOWNLOAD_TIMEOUT_SECONDS` | gateway | integer | `600` |  | Overall timeout of a download into Nextcloud. |
+| `MAX_DOWNLOAD_BYTES` | gateway | integer | `5368709120` (5 GiB) |  | Also capped by the size the asset declares. |
+| `NEXTCLOUD_UPLOAD_TIMEOUT_SECONDS` | gateway | integer | `900` |  |  |
 | `ALLOW_INSECURE_HTTP` | both | boolean | `false` |  | Development only; rejected in production. |
 | `SIGNER_AUDIENCE` | signer | string | `nautilus-signer` |  | The audience the caller's token must carry (Audience mapper on the caller client). |
 | `SIGNER_ALLOWED_CLIENTS` | signer | comma list | `nautilus-signer-caller` |  | Keycloak client ids allowed to call the signer (matched against `azp`). |
@@ -483,7 +533,7 @@ keys go under `config` / `gateway.config` / `signer.config` and secrets under
 | `BAO_SECP_MOUNT` | signer | string | `secp` |  |  |
 | `WALLET_ADDRESS` | signer | 0x address |  |  | The wallet address held by the plugin. |
 | `LOCAL_PRIVATE_KEY` | signer | string |  | yes | Development only: a raw private key for KEY_BACKEND=local. |
-| `POLICY_FILE` | signer | string |  |  | JSON file with the transaction policy; defaults are derived from the Ocean ABIs. |
+| `POLICY_FILE` | signer | string |  |  | JSON file with the transaction policy (fields in `TxPolicyConfig`, [`libs/tx-policy/policy.ts`](libs/tx-policy/policy.ts)); unknown fields stop the signer. Contracts default to the Ocean address book; caps default to zero. Escrows by generation: `escrows` (v2), `legacyEscrows` (v1), `retiredEscrows` (only `withdraw` and revoking authorisations; defaults to the contracts 2.10.0 escrows that 3.2 replaced, so funds left there can be withdrawn). Every escrow `authorize` needs a token in `paymentTokens`, a payee in `escrowPayees`, and limits within `escrowMaxLockedAmount` (per token; default the token's `maxTokenApprovalPerDay`), `escrowMaxLockSeconds` (default 8 days), `escrowMaxLockCounts` (default 20) and, on v2, an expiry within `escrowMaxExpirySeconds` from now (default 9 days). Expiry 0 (never) is allowed unless `escrowRequireExpiry` is true, because nautilus 2.0.0-beta.4 authorises a new payee without expiry. Revoking (all limits 0) is always allowed. Deposits must be in `paymentTokens`. |
 | `TLS_CERT` | signer | string |  |  | File path of the signer server certificate. Set by the chart. |
 | `TLS_KEY` | signer | string |  |  | File path. Set by the chart. |
 | `TLS_CLIENT_CA` | signer | string |  |  | CA that issued the gateway's client certificate; enables mandatory mTLS. |
@@ -506,8 +556,8 @@ before running.
 | Only the gateway reaches the signer | NetworkPolicy (ingress from gateway pods only) **and** mTLS (client certificate) **and** Keycloak client credentials checked by `azp` + audience | Other pods or a stolen token alone |
 | What the signer will sign | The signer's transaction policy (contracts, selectors, caps, message templates) | A compromised gateway signing arbitrary transactions or messages |
 | Gateway → OpenBao | NetworkPolicy allows TCP 8200 (the gateway needs KV); it **cannot** filter paths, so the path restriction is the OpenBao policy. Put KV on a separate OpenBao instance to make the network layer sufficient on its own. | – |
-| Gateway → walt.id only via a route-allowlist proxy | Hosted walt.id: the vendor's proxy is the only public entry to the wallet; self-hosted: NetworkPolicy gives only the in-cluster proxy a path to walt.id. Either way the allowlist denies key export/sign and everything not listed | Key export, raw credential access, issuance flows |
-| Default deny | NetworkPolicy for every pod of the release; egress to DNS, Postgres, OpenBao, the proxy and the internet (443, private ranges excluded) only where needed | Lateral movement |
+| Gateway → wallet only with an access key, through the wallet UI's API gateway | The key's scope (one wallet, `present` only, listed credentials, optional IP allowlist and expiry) is enforced by wallet-api2; the API gateway lets tokens reach only the account, wallet list and presentation routes; the gateway itself presents only for `TRUSTED_NODES` and to `TRUSTED_VERIFIERS` | Key export, credential export or import, presenting credentials outside the key's scope |
+| Default deny | NetworkPolicy for every pod of the release; egress to DNS, Postgres, OpenBao and the internet (443, private ranges excluded) only where needed | Lateral movement |
 | Pod hardening | Restricted PSS settings: non-root, read-only root filesystem, `seccompProfile: RuntimeDefault`, all capabilities dropped, no ServiceAccount token except a projected OpenBao-audience token | Container escape surface |
 | Audit integrity | INSERT-only DB role, append-only trigger, hash chain, anchors in OpenBao KV (no delete for the gateway) and its audit devices | Silent history changes |
 

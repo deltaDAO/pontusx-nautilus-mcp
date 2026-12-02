@@ -59,6 +59,23 @@ jobs:
           grep -Eq '^strictDepBuilds:[[:space:]]*true' "$f"
           grep -Eq '^blockExoticSubdeps:[[:space:]]*true' "$f"
           grep -q '"packageManager": "pnpm@${{ env.PNPM_VERSION }}"' package.json
+          # Every minimumReleaseAgeExclude / trustPolicyExclude entry is one exact version
+          # (name@x.y.z[-pre][+build]): no bare names, scopes, wildcards, ranges or tags.
+          bad="$(awk -v re='^(@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*@[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z.-]+)?([+][0-9A-Za-z.-]+)?$' '
+            /^[^[:space:]#]/ {
+              key = $0; sub(/:.*/, "", key)
+              rest = $0; sub(/^[^:]*:[[:space:]]*/, "", rest); sub(/[[:space:]]*#.*/, "", rest)
+              if ((key == "minimumReleaseAgeExclude" || key == "trustPolicyExclude") && rest != "")
+                print key ": write the list as one entry per line, not \"" rest "\""
+              next
+            }
+            (key == "minimumReleaseAgeExclude" || key == "trustPolicyExclude") && /^[[:space:]]+-/ {
+              v = $0; sub(/^[[:space:]]+-[[:space:]]*/, "", v); sub(/[[:space:]]+#.*/, "", v)
+              gsub(/^["\047]|["\047]$/, "", v)
+              if (v !~ re) print key ": \"" v "\" is not an exact name@version"
+            }
+          ' "$f")"
+          [ -z "$bad" ] || { echo "$bad" | sed 's/^/::error file=pnpm-workspace.yaml::/'; exit 1; }
 
       - name: Enable pnpm ${{ env.PNPM_VERSION }} (corepack)
         run: corepack enable && corepack prepare "pnpm@${PNPM_VERSION}" --activate
@@ -177,6 +194,9 @@ jobs:
             h template nautilus-mcp nautilus-mcp -n nautilus-mcp -f nautilus-mcp/examples/values-bundled-openbao.yaml \
               -f "nautilus-mcp/examples/openbao-seal-$s.yaml" > "rendered/bundled-$s.yaml"
           done
+          # Narrowed egress (/32, /28): exercises the per-cidr except filtering.
+          h template nautilus-mcp nautilus-mcp -n nautilus-mcp -f nautilus-mcp/examples/values-existing-openbao.yaml \
+            -f nautilus-mcp/examples/values-wallet-access-key.yaml > rendered/wallet-access-key.yaml
           # Production renders must fail without an image digest and without TLS.
           if h template x nautilus-mcp -f nautilus-mcp/ci/ci-values.yaml --set image.digest= >/dev/null 2>&1; then
             echo "::error::chart rendered without image.digest in production"; exit 1; fi
@@ -189,6 +209,37 @@ jobs:
         run: |
           if grep -hE '^\s+image: ' rendered/*.yaml | grep -v '@sha256:[a-f0-9]\{64\}'; then
             echo "::error::rendered manifest with an unpinned image"; exit 1; fi
+      - name: NetworkPolicy ipBlocks are valid (every except entry inside its cidr)
+        # The API server rejects an except entry that is not a strict subset of its cidr.
+        # kubeconform's JSON schemas do not check this, so it is checked here.
+        run: |
+          python3 - rendered/*.yaml <<'PY'
+          import ipaddress, re, sys
+          bad = 0
+          for path in sys.argv[1:]:
+              cidr, in_except = None, False
+              for n, line in enumerate(open(path), 1):
+                  m = re.match(r'\s*(?:- ipBlock:\s*\{\s*)?cidr:\s*([^\s,}]+)', line)
+                  if m:
+                      in_except = False
+                      try:
+                          cidr = ipaddress.ip_network(m.group(1))
+                      except ValueError:
+                          cidr = None  # an example's REPLACE-ME placeholder
+                      continue
+                  if re.match(r'\s*except:\s*$', line):
+                      in_except = True
+                      continue
+                  m = re.match(r'\s*-\s*([0-9a-fA-F:.]+/\d+)\s*$', line)
+                  if in_except and m:
+                      ex = ipaddress.ip_network(m.group(1))
+                      if cidr is None or ex.version != cidr.version or not ex.subnet_of(cidr) or ex.prefixlen <= cidr.prefixlen:
+                          print(f"::error::{path}:{n}: except {ex} is not inside cidr {cidr}")
+                          bad = 1
+                      continue
+                  in_except = False
+          sys.exit(bad)
+          PY
       - name: kube-linter (this chart's templates; the upstream OpenBao subchart is excluded)
         run: |
           set -eu
@@ -196,7 +247,8 @@ jobs:
           for f in rendered/*.yaml; do
             awk 'BEGIN{RS="\n---\n"; ORS="\n---\n"} /# Source: nautilus-mcp\/templates\//' "$f" > "${f%.yaml}.own.yaml"
           done
-          docker run --rm -v "$PWD/rendered:/rendered:ro" "$KUBE_LINTER_IMAGE" lint /rendered/ci.own.yaml /rendered/existing.own.yaml /rendered/bundled-aws.own.yaml
+          docker run --rm -v "$PWD/rendered:/rendered:ro" "$KUBE_LINTER_IMAGE" lint /rendered/ci.own.yaml /rendered/existing.own.yaml /rendered/bundled-aws.own.yaml \
+            /rendered/wallet-access-key.own.yaml
 
   # ------------------------------------------------------------------------------------
   compose:

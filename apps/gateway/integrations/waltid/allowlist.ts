@@ -1,12 +1,26 @@
 import { CredentialPresentationError } from '@deltadao/nautilus'
-import { decodeJwtPayload } from './credentials.js'
 
 /**
- * Where the wallet may send the organisation's credentials. nautilus checks the scheme of
- * an openid4vp request but not its host (threat model row 8), so the gateway does: every
- * URL the wallet would fetch from or post to must be on `TRUSTED_VERIFIERS`, and the node
- * that opened the session must be on `TRUSTED_NODES`.
+ * Where the wallet may send the organisation's credentials. nautilus checks an OpenID4VP
+ * request against the verifier host the node announces, but that host comes from the node,
+ * and a node that announces none is not checked at all (threat model row 8). So the gateway
+ * checks too: every URL the wallet would fetch from or post to must be on
+ * `TRUSTED_VERIFIERS`, and the node that opened the session must be on `TRUSTED_NODES`.
  */
+
+type Json = Record<string, unknown>
+
+/** The payload of a compact JWS/JWT, without verifying it. `undefined` if it is not one. */
+export function decodeJwtPayload(token: string): Json | undefined {
+  const parts = token.trim().split('~')[0].split('.')
+  if (parts.length !== 3 || !parts.every((part) => /^[A-Za-z0-9_-]*$/.test(part))) return undefined
+  try {
+    const payload: unknown = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'))
+    return payload && typeof payload === 'object' && !Array.isArray(payload) ? (payload as Json) : undefined
+  } catch {
+    return undefined
+  }
+}
 
 /** URL-valued openid4vp parameters: fetched by the wallet, or the target of the VP. */
 const URI_PARAMS = ['request_uri', 'response_uri', 'presentation_definition_uri', 'redirect_uri'] as const
@@ -19,27 +33,69 @@ function deny(message: string): never {
   throw new CredentialPresentationError(message, undefined, 'request-invalid')
 }
 
-/** A `TRUSTED_VERIFIERS` entry as `host` or `host:port`, lower case. URLs are reduced to that. */
-export function normaliseHostEntry(entry: string): string {
-  const value = entry.trim().toLowerCase()
-  if (value.includes('://')) {
-    try {
-      return new URL(value).host
-    } catch {
-      return value
-    }
-  }
-  return value.replace(/\/+$/, '').replace(/\.$/, '')
+const DEFAULT_PORTS: Record<string, number> = { 'https:': 443, 'http:': 80 }
+
+/** A `TRUSTED_VERIFIERS` entry in comparable form: host name and port, or `*` for any port. */
+export interface HostEntry {
+  hostname: string
+  port: number | '*'
 }
 
-/** Whether `url`'s host (or host:port) is listed. An entry without port matches any port. */
+/**
+ * Parses a `TRUSTED_VERIFIERS` entry: `host`, `host:port`, `host:*`, or a URL
+ * (`https://host`, `http://host:8080`). The port is the explicit one, else the scheme's
+ * default; an entry without a scheme means https, so `host`, `host:443` and `https://host`
+ * all mean the host on port 443 only. `host:*` allows any port. A URL's path is ignored.
+ * Host names are compared lower case, IDNA-encoded and without a trailing dot. `undefined`
+ * for an entry that is none of these (another scheme, no host); it matches nothing.
+ */
+export function normaliseHostEntry(entry: string): HostEntry | undefined {
+  let value = entry.trim().toLowerCase()
+  const anyPort = value.endsWith(':*')
+  if (anyPort) value = value.slice(0, -2)
+  if (!value.includes('://')) value = `https://${value}`
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    return undefined
+  }
+  const defaultPort = DEFAULT_PORTS[url.protocol]
+  if (defaultPort === undefined) return undefined
+  const hostname = url.hostname.replace(/\.$/, '')
+  if (!hostname) return undefined
+  if (anyPort) return url.port ? undefined : { hostname, port: '*' }
+  return { hostname, port: url.port ? Number(url.port) : defaultPort }
+}
+
+/**
+ * Whether `url`'s host and effective port (the explicit port, else the scheme's default)
+ * are listed. Only a `host:*` entry matches any port.
+ */
 export function hostTrusted(url: URL, trusted: readonly string[]): boolean {
   const hostname = url.hostname.toLowerCase().replace(/\.$/, '')
-  const host = url.port ? `${hostname}:${url.port}` : hostname
-  return trusted.map(normaliseHostEntry).some((entry) => entry === host || entry === hostname)
+  const port = url.port ? Number(url.port) : DEFAULT_PORTS[url.protocol]
+  if (port === undefined) return false
+  return trusted
+    .map(normaliseHostEntry)
+    .some((entry) => !!entry && entry.hostname === hostname && (entry.port === '*' || entry.port === port))
 }
 
-function checkUrl(label: string, value: string, trusted: readonly string[], allowInsecure: boolean): URL {
+/**
+ * Whether a host name is listed on any port. Only for an `x509_san_dns` client id, which
+ * names a certificate's DNS name, not an endpoint; the URLs the wallet fetches from and
+ * posts to are checked with their port.
+ */
+function hostNameListed(url: URL, trusted: readonly string[]): boolean {
+  const hostname = url.hostname.toLowerCase().replace(/\.$/, '')
+  return trusted.map(normaliseHostEntry).some((entry) => entry?.hostname === hostname)
+}
+
+/**
+ * Checks one URL the wallet would fetch from or post to (`https://`, no credentials, host on
+ * `TRUSTED_VERIFIERS`). Throws a `request-invalid` `CredentialPresentationError`.
+ */
+export function checkUrl(label: string, value: string, trusted: readonly string[], allowInsecure: boolean): URL {
   let url: URL
   try {
     url = new URL(value)
@@ -71,7 +127,9 @@ function checkClientId(value: string, trusted: readonly string[], allowInsecure:
     } catch {
       return deny('The presentation request\'s client_id names an invalid host.')
     }
-    if (!hostTrusted(host, trusted))
+    if (host.port || host.pathname !== '/' || host.search || host.hash || host.username)
+      deny('The presentation request\'s client_id names an invalid host.')
+    if (!hostNameListed(host, trusted))
       deny(`The presentation request's client_id host ${rest} is not a trusted verifier (TRUSTED_VERIFIERS).`)
     return
   }
@@ -84,8 +142,7 @@ export interface TrustedRequest {
 }
 
 /**
- * Checks an openid4vp request (as the policy server sends it, or as the wallet resolved it)
- * against `TRUSTED_VERIFIERS`. Throws a `request-invalid` `CredentialPresentationError`.
+ * Checks an openid4vp request (as the node's verifier sends it) against `TRUSTED_VERIFIERS`. Throws a `request-invalid` `CredentialPresentationError`.
  *
  * `requireDestination`: the request must name where the presentation goes (it does once
  * the wallet resolved it); before resolving, a `request_uri` alone is enough.
@@ -104,6 +161,12 @@ export function assertTrustedRequest(
     return deny('The presentation request is not a URL.')
   }
   if (url.protocol !== 'openid4vp:') deny(`The presentation request must be an openid4vp:// URL, not ${url.protocol}`)
+
+  // A repeated parameter is read differently by different parsers (the first value or the
+  // last), so the value checked here might not be the one the wallet uses.
+  const names = [...url.searchParams.keys()]
+  const repeated = names.find((name, index) => names.indexOf(name) !== index)
+  if (repeated !== undefined) deny(`The presentation request repeats the parameter ${JSON.stringify(repeated.slice(0, 64))}.`)
 
   // Parameters from the query, and from an inline request object (`request=<JWT>`).
   const sources: Array<Record<string, unknown>> = [Object.fromEntries(url.searchParams)]
@@ -132,6 +195,18 @@ export function assertTrustedRequest(
   const verifier = destination ?? checked.request_uri ?? checked.presentation_definition_uri
   if (!verifier) deny('The presentation request names no verifier URL that could be checked.')
   return { verifier: verifier.host }
+}
+
+/** Whether a bare verifier host (`host` or `host:port`, as a node announces it) is trusted. */
+export function verifierHostTrusted(host: string, trusted: readonly string[]): boolean {
+  const value = host.trim()
+  // A host name or IPv4 address with an optional port: nothing a URL could smuggle a path or user into.
+  if (!/^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(value)) return false
+  try {
+    return hostTrusted(new URL(`https://${value}`), trusted)
+  } catch {
+    return false
+  }
 }
 
 /** A node URI in comparable form: origin plus path, without trailing slashes. */

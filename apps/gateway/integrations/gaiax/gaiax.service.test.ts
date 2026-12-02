@@ -1,0 +1,102 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import { AssetBuilder, GAIAX_RESERVED_QUERY_IDS, validateSsiPolicyV2Value } from '@deltadao/nautilus'
+import type { AccessKeyScope, GatewayConfig, WaltIdService } from '../../contracts.js'
+import { GaiaXIntegration, gaiaxPolicy, queryIdFor } from './gaiax.service.js'
+
+const ISSUER = 'did:web:registry.lab.gaia-x.eu:development'
+const CONSUMER = '0x1B083D8584dd3e6Ff37d04a6e7e82b5F622f3985'
+
+const scope = (overrides: Partial<AccessKeyScope> = {}): AccessKeyScope => ({
+  keyId: 'ak_01TEST',
+  keyName: 'MCP gateway',
+  organization: 'acme',
+  walletId: 'wallet-1',
+  address: CONSUMER,
+  scopes: ['present'],
+  expiresAt: '2027-03-01T00:00:00.000Z',
+  credentialIds: ['cred-1'],
+  presentAsOrg: true,
+  ddoSigning: false,
+  unboundRequests: true,
+  ...overrides
+})
+
+const integration = (keyScope: () => Promise<AccessKeyScope>, config: Partial<GatewayConfig> = {}) =>
+  new GaiaXIntegration(
+    { GAIAX_CREDENTIAL_TYPES: ['gx:LegalPerson'], GAIAX_TRUSTED_ISSUERS: [ISSUER], ...config } as GatewayConfig,
+    { keyScope } as WaltIdService
+  )
+
+describe('Gaia-X preset (SSIpolicyV2)', () => {
+  it('writes a value the node accepts', () => {
+    const value = gaiaxPolicy(['gx:LegalPerson', 'gx:LegalRegistrationNumber'], [ISSUER])
+    validateSsiPolicyV2Value(value)
+    assert.deepEqual(value.dcql.credentials[0], {
+      id: 'vc0_gx_LegalPerson',
+      format: 'jwt_vc_json',
+      meta: { type_values: [['gx:LegalPerson']] }
+    })
+    assert.deepEqual(value.vcPolicies, ['signature', 'expiration', 'not_before'])
+    assert.deepEqual(value.specificVcPolicies?.vc1_gx_LegalRegistrationNumber, [
+      { policy: 'allowed_issuer', allowed_issuer: [ISSUER] }
+    ])
+    assert.equal(value.gaiax, undefined)
+    assert.equal(value.consumerBinding, undefined)
+  })
+
+  it('makes valid query ids that never take a reserved Gaia-X id', () => {
+    for (const [index, type] of ['gx:LegalPerson', 'https://w3id.org/gaia-x/development#LegalPerson', 'gx_compliance', '::', 'x'.repeat(80)].entries()) {
+      const id = queryIdFor(type, index)
+      assert.match(id, /^[A-Za-z0-9_-]{1,64}$/)
+      assert.ok(!GAIAX_RESERVED_QUERY_IDS.includes(id), id)
+    }
+  })
+
+  it('applies to a nautilus AssetBuilder with the address allow list', () => {
+    const builder = new AssetBuilder()
+    integration(async () => scope()).applyPreset(builder, { allowedAddresses: [CONSUMER.toLowerCase()] })
+    // The builder's draft (internal): `asset.ddo.credentials`.
+    const draft = builder as unknown as { asset: { ddo: { credentials: { allow: Array<{ type: string; values: unknown[] }> } } } }
+    const allow = draft.asset.ddo.credentials.allow
+    assert.deepEqual(
+      allow.map((entry) => entry.type),
+      ['address', 'SSIpolicyV2']
+    )
+    assert.deepEqual(allow[0].values, [{ address: CONSUMER }])
+  })
+
+  it('refuses without types, issuers or explicit addresses', () => {
+    const builder = new AssetBuilder()
+    assert.throws(() => integration(async () => scope(), { GAIAX_TRUSTED_ISSUERS: [] }).applyPreset(builder, { allowedAddresses: [CONSUMER] }), /trusted issuers/)
+    assert.throws(() => integration(async () => scope(), { GAIAX_CREDENTIAL_TYPES: [] }).applyPreset(builder, { allowedAddresses: [CONSUMER] }), /credential type/)
+    assert.throws(() => integration(async () => scope()).applyPreset(builder, { allowedAddresses: ['*'] }), /'\*'/)
+    assert.throws(() => integration(async () => scope()).applyPreset(builder, { allowedAddresses: [] }), /allow list/)
+  })
+})
+
+describe('Gaia-X participant self-check', () => {
+  it('passes for a key that may present Gaia-X credentials', async () => {
+    const result = await integration(async () => scope()).verifyOwnParticipant()
+    assert.equal(result.ok, true, JSON.stringify(result.checks))
+    assert.deepEqual(
+      result.checks.map((check) => check.name),
+      ['access key', 'may present', 'credentials in scope', 'unbound requests', 'trusted issuers configured']
+    )
+  })
+
+  it('names what an admin has to change', async () => {
+    const result = await integration(async () => scope({ scopes: [], credentialIds: [], unboundRequests: false })).verifyOwnParticipant()
+    assert.equal(result.ok, false)
+    const failed = result.checks.filter((check) => !check.ok).map((check) => check.name)
+    assert.deepEqual(failed, ['may present', 'credentials in scope', 'unbound requests'])
+  })
+
+  it('fails when the key does not work', async () => {
+    const result = await integration(async () => {
+      throw new Error('key_revoked')
+    }).verifyOwnParticipant()
+    assert.equal(result.ok, false)
+    assert.match(result.checks[0].detail, /key_revoked/)
+  })
+})

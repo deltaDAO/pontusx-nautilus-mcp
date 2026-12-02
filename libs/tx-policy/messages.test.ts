@@ -4,7 +4,7 @@ import { Wallet } from 'ethers'
 import { evaluateMessage } from './messages.js'
 
 const wallet = Wallet.createRandom().address
-const now = 1_800_000_000
+const now = Math.floor(Date.now() / 1000)
 const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
 const nonce = `0x${'a1'.repeat(32)}`
 
@@ -25,30 +25,20 @@ const ddoInput = (issuer: unknown, claims: Record<string, unknown> = ddoClaims(i
   `${b64({ alg: 'ETH-EIP191', typ: 'JWT' })}.${b64(claims)}`
 
 function denied(input: { message?: string; rawMessage?: string }, pattern?: RegExp) {
-  const decision = evaluateMessage(input, wallet, now)
+  const decision = evaluateMessage(input, wallet)
   assert.equal(decision.allowed, false)
   if (!decision.allowed && pattern) assert.match(decision.reason, pattern)
 }
 
 describe('evaluateMessage', () => {
-  it('allows a fresh walt.id login challenge', () => {
-    assert.deepEqual(evaluateMessage({ message: challenge({ nonce, exp: now + 300 }) }, wallet, now), {
-      allowed: true,
-      kind: 'waltid-login'
-    })
-  })
-
-  it('denies expired, far-future or extended challenges', () => {
-    denied({ message: challenge({ nonce, exp: now - 1 }) }, /walt.id/)
-    denied({ message: challenge({ nonce, exp: now }) }, /walt.id/)
-    denied({ message: challenge({ nonce, exp: now + 3600 }) }, /walt.id/)
-    denied({ message: challenge({ nonce, exp: now + 60, aud: 'x' }) }, /walt.id/)
-    denied({ message: challenge({ nonce: '0x1234', exp: now + 60 }) }, /walt.id/)
+  it('denies a walt.id web3 login challenge: the gateway signs in with an access key', () => {
+    denied({ message: challenge({ nonce, exp: now + 300 }) }, /does not match an allowed template/)
+    denied({ message: challenge({ nonce, exp: now + 60, aud: 'x' }) }, /does not match an allowed template/)
   })
 
   it('allows a DDO credential signing input issued by the wallet', () => {
     for (const issuer of [wallet, wallet.toLowerCase(), `did:ethr:${wallet}`, `did:pkh:eip155:1:${wallet}`])
-      assert.deepEqual(evaluateMessage({ message: ddoInput(issuer) }, wallet, now), { allowed: true, kind: 'ddo-credential' })
+      assert.deepEqual(evaluateMessage({ message: ddoInput(issuer) }, wallet), { allowed: true, kind: 'ddo-credential' })
   })
 
   it('denies a DDO credential with another issuer', () => {
@@ -70,7 +60,7 @@ describe('evaluateMessage', () => {
   })
 
   it('allows exactly 32 raw bytes', () => {
-    assert.deepEqual(evaluateMessage({ rawMessage: `0x${'ff'.repeat(32)}` }, wallet, now), {
+    assert.deepEqual(evaluateMessage({ rawMessage: `0x${'ff'.repeat(32)}` }, wallet), {
       allowed: true,
       kind: 'ocean-node-auth'
     })

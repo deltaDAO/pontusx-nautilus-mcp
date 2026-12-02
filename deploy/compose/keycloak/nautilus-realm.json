@@ -161,7 +161,7 @@
         },
         {
           "name": "ocean:admin",
-          "description": "audit_query and the credential import page",
+          "description": "audit_query and the organisation credentials page",
           "clientRole": true
         }
       ]

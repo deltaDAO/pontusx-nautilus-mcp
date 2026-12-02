@@ -177,8 +177,10 @@ suspicion. The old key is not deleted until the new one is proven.
    refuses when one exists; for rotation, create it explicitly and record it:
    `bao write -force -field=address secp/keys`.
 2. On every Ocean asset the org publishes, add the new address where it is needed
-   (publisher/allow lists, walt.id web3 login, Gaia-X credentials bound to the address,
-   datatoken minter roles). Track this list per customer.
+   (publisher/allow lists, datatoken minter roles). In the wallet UI, link the new address
+   to an organisation wallet that holds the Gaia-X credentials, and have an admin issue an
+   access key acting from that wallet (the gateway pins the signer's address). Track this
+   list per customer.
 3. `WALLET_ADDRESS=<new> setup.sh signer` (rewrites the policy to the new address only),
    set `signer.config.WALLET_ADDRESS`, roll out. The signer runs as a single replica with
    `strategy: Recreate`, so old and new never sign in parallel.
@@ -226,7 +228,8 @@ Run this drill once before go-live (G3) and time it. Target: steps 1-3 in under 
    `audit_writer`, `audit_reader` (`ALTER ROLE ... PASSWORD`), the Nextcloud app password
    of `ocean-publisher`, S3 keys, `SESSION_SECRET`; revoke all Nextcloud public shares
    created by the service account and recreate them (`revoke_asset` / rotation job);
-   rotate the walt.id session (log out all sessions of the org account).
+   have an organisation admin rotate the wallet access key with the reason "may have
+   leaked" (ends the old key and its tokens at once) and replace the mounted Secret.
 5. **Investigate**:
    - `cli.js audit verify` (hash chain intact?) and compare the chain head with the
      latest `audit-anchors/*` entry in OpenBao and its audit-device record.

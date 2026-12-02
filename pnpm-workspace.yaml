@@ -12,6 +12,11 @@ blockExoticSubdeps: true
 # Dependency lifecycle scripts do not run unless allowed below; an unreviewed build script fails the install.
 strictDepBuilds: true
 allowBuilds: {}
+# Reviewed exceptions to minimumReleaseAge. Each entry is pinned to one version and states why.
+minimumReleaseAgeExclude:
+  # First-party: published by deltaDAO/nautilus's release workflow with SLSA provenance. Its
+  # access-key client is what this gateway moves to. Reviewed 2026-12-02; drop after 2026-12-05.
+  - "@deltadao/nautilus@2.0.0-beta.4"
 # Reviewed exceptions to trustPolicy. Each entry is pinned to one version and states why.
 trustPolicyExclude:
   # Type definitions only (no runtime code), required by @types/node@22; published by the
@@ -21,3 +26,12 @@ trustPolicyExclude:
 overrides:
   # CVE-2026-113872 (HIGH) in multer 2.4.0, via @nestjs/platform-express 12.2.0.
   multer: 2.5.0
+  # CVE-2026-140009 (HIGH, GHSA-37g9-w4hg-h9qr) in ws <8.23.0: memory exhaustion via
+  # unbounded pong responses. ethers 6.17.0 pins ws 8.21.0; @libp2p/websockets takes ^8.18.3.
+  ws: 8.23.0
+  # Hono advisories fixed in 4.13.16 (GHSA-46wx-v44x-9hh2, GHSA-4h7h-rv7c-7m2v,
+  # GHSA-4m76-xfj5-7975, GHSA-h7mg-cq63-vhpq, GHSA-3gg2-335m-rxc6), via @modelcontextprotocol/node.
+  hono: 4.13.16
+  # GHSA-jpvv-r467-5p4w and GHSA-qv5m-9pm6-hqp3 in @hono/node-server <2.1.6, via
+  # @modelcontextprotocol/node.
+  "@hono/node-server": 2.1.6

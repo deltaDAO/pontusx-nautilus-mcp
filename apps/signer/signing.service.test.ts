@@ -140,11 +140,20 @@ describe('SigningService.sendTransaction', () => {
 describe('SigningService.signMessage', () => {
   const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
 
-  it('signs a walt.id challenge that recovers to the wallet', async () => {
+  it('signs a nautilus DDO credential that recovers to the wallet', async () => {
     const { service, key } = setup()
-    const message = `${b64({ alg: 'ES256K' })}.${b64({ nonce: `0x${'11'.repeat(32)}`, exp: Math.floor(Date.now() / 1000) + 300 })}.c2ln`
+    const did = `did:ope:${'cd'.repeat(32)}`
+    const claims = { id: did, sub: did, jti: did, type: ['VerifiableCredential'], issuer: key.address, iss: key.address, credentialSubject: {} }
+    const message = `${b64({ alg: 'ETH-EIP191', typ: 'JWT' })}.${b64(claims)}`
     const signature = await service.signMessage({ message }, ctx)
     assert.equal(verifyMessage(message, signature), key.address)
+  })
+
+  it('refuses a walt.id web3 login challenge without signing', async () => {
+    const { service, signedCount } = setup()
+    const message = `${b64({ alg: 'ES256K' })}.${b64({ nonce: `0x${'11'.repeat(32)}`, exp: Math.floor(Date.now() / 1000) + 300 })}.c2ln`
+    await assert.rejects(service.signMessage({ message }, ctx), PolicyRejection)
+    assert.equal(signedCount(), 0)
   })
 
   it('signs 32 raw bytes as EIP-191 over the bytes', async () => {

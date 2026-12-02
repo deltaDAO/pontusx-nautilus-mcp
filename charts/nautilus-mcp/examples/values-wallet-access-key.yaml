@@ -1,0 +1,25 @@
+# The organisation's wallet (walt.id wallet-api2) is reached through its wallet UI's API
+# gateway with an org-issued access key. Combine with values-existing-openbao.yaml or
+# values-bundled-openbao.yaml.
+gateway:
+  config:
+    # The organisation's wallet UI; the gateway calls <url>/api/gateway.
+    PONTUSX_WALLET_URL: https://wallet.example.org
+    # Optional: refuse a key that belongs to another organisation.
+    PONTUSX_ORGANIZATION: example-org
+    # Hosts allowed as OpenID4VP request/response targets (the pontusx-nodes' verifiers).
+    TRUSTED_VERIFIERS: node.dataspace.example.com
+    GAIAX_TRUSTED_ISSUERS: did:web:compliance.example-gxdch.eu
+  secrets:
+    # The access key (pxk_...) from the wallet UI's Access keys page. Rotate by updating
+    # the Secret; no restart needed.
+    PONTUSX_ACCESS_KEY: { name: nautilus-mcp-wallet, key: access-key }
+networkPolicy:
+  externalEgress:
+    enabled: true
+    # Narrow to the wallet UI, the ocean-node, the RPC, Keycloak and Nextcloud. Ask the org
+    # admin to restrict the access key to the cluster's egress IPs. The default `except`
+    # list (private ranges) is emitted only under cidrs that contain an entry; a cidr inside
+    # a private range fails the render (put private destinations in extraGatewayEgress).
+    cidrs: [203.0.113.10/32, 198.51.100.0/28]
+    ports: [443]

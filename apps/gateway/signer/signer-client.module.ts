@@ -15,7 +15,7 @@ import { SignerClient } from './signer-client.js'
       provide: WALLET_SIGNER,
       inject: [GATEWAY_CONFIG, SECRET_REGISTRY],
       useFactory: (config: GatewayConfig, registry: SecretRegistry) => {
-        registry.register(config.KEYCLOAK_SIGNER_CLIENT_SECRET)
+        registry.register(config.KEYCLOAK_SIGNER_CLIENT_SECRET, { permanent: true })
         // cacheTimeout -1: nautilus polls for receipts and nonces; a cached answer is stale.
         const provider = new JsonRpcProvider(config.RPC_URL, config.CHAIN_ID, { cacheTimeout: -1 })
         return new SignerClient(

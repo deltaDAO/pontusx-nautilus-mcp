@@ -1,5 +1,5 @@
 # Production install against an EXISTING Keycloak realm and an EXISTING (dedicated)
-# OpenBao, external Postgres, walt.id behind the bundled route-allowlist proxy.
+# OpenBao, external Postgres and the organisation's wallet UI (access key).
 #
 #   helm upgrade --install nautilus-mcp oci://ghcr.io/deltadao/charts/nautilus-mcp \
 #     -n nautilus-mcp -f values-existing-openbao.yaml
@@ -15,7 +15,8 @@ image:
 config:
   NODE_ENV: production
   KEYCLOAK_ISSUER: https://id.example.com/realms/acme
-  CHAIN_ID: "32457"
+  # OP Sepolia; the RPC URL comes from secrets.RPC_URL (without one: https://sepolia.optimism.io).
+  CHAIN_ID: "11155420"
 
 gateway:
   config:
@@ -26,11 +27,16 @@ gateway:
     S3_ENDPOINT: https://s3.eu-central-1.amazonaws.com
     S3_REGION: eu-central-1
     S3_BUCKET: acme-nautilus-mcp
-    WALTID_WALLET_ID: 00000000-0000-0000-0000-000000000000
+    PONTUSX_WALLET_URL: https://wallet.example.org
     TRUSTED_VERIFIERS: verifier.dataspace.example.com
     GAIAX_TRUSTED_ISSUERS: did:web:compliance.lab.gaia-x.eu
     NEXTCLOUD_URL: https://cloud.example.com
-    PAYMENT_TOKEN: "0x0000000000000000000000000000000000000000"
+    # devEURAU (6 decimals), also the default on OP Sepolia. Spend caps are in its units.
+    PAYMENT_TOKEN: "0xD35141583f374d401fee1BFdDc35910E1D33a588"
+    # The escrow the node quotes for paid compute: pontusx-node on OP Sepolia still quotes the
+    # v1 EnterpriseEscrow. Empty it once the node moves to contracts 3.x; a wrong pin refuses
+    # paid compute before anything is spent.
+    ESCROW_ADDRESS: "0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02"
     MAX_PER_ORDER: "50"
     MAX_PER_USER_DAY: "200"
     MAX_PER_WALLET_DAY: "1000"
@@ -47,6 +53,7 @@ gateway:
     S3_READ_ACCESS_KEY_ID: { name: nautilus-mcp-s3, key: read-access-key-id }
     S3_READ_SECRET_ACCESS_KEY: { name: nautilus-mcp-s3, key: read-secret-access-key }
     RPC_URL: { name: nautilus-mcp-rpc, key: url }
+    PONTUSX_ACCESS_KEY: { name: nautilus-mcp-wallet, key: access-key }
   ingress:
     enabled: true
     className: nginx
@@ -75,11 +82,6 @@ existingOpenBao:
       matchLabels: { app.kubernetes.io/name: openbao }
     port: 8200
 
-waltidProxy:
-  enabled: true
-  upstream:
-    url: http://wallet-api.waltid.svc:7001
-
 migrations:
   databaseUrlSecret: { name: nautilus-mcp-db, key: owner-url }
 
@@ -90,9 +92,3 @@ networkPolicy:
   postgres:
     cidrs: [10.20.0.15/32]
     port: 5432
-  waltid:
-    namespaceSelector:
-      matchLabels: { kubernetes.io/metadata.name: waltid }
-    podSelector:
-      matchLabels: { app: wallet-api }
-    port: 7001

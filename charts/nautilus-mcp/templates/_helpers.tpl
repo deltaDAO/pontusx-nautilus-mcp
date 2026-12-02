@@ -72,15 +72,6 @@ nautilus-mcp.io/network-role: {{ . }}
 {{- end -}}
 {{- end -}}
 
-{{- define "nautilus-mcp.proxyImage" -}}
-{{- $i := .Values.waltidProxy.image -}}
-{{- if $i.digest -}}
-{{- printf "%s:%s@%s" $i.repository $i.tag $i.digest -}}
-{{- else -}}
-{{- printf "%s:%s" $i.repository $i.tag -}}
-{{- end -}}
-{{- end -}}
-
 {{/* ---------- addresses ---------- */}}
 
 {{- define "nautilus-mcp.openbaoFullname" -}}
@@ -103,10 +94,6 @@ nautilus-mcp.io/network-role: {{ . }}
 
 {{- define "nautilus-mcp.signerHost" -}}
 {{- printf "%s-signer.%s.svc" (include "nautilus-mcp.fullname" .) .Release.Namespace -}}
-{{- end -}}
-
-{{- define "nautilus-mcp.proxyHost" -}}
-{{- printf "%s-waltid-proxy.%s.svc" (include "nautilus-mcp.fullname" .) .Release.Namespace -}}
 {{- end -}}
 
 {{/* ---------- TLS secret names ---------- */}}
@@ -199,7 +186,7 @@ Usage: include "nautilus-mcp.configEnv" (list $map1 $map2 ...) - later maps win.
 {{- range $env, $ref := . -}}{{- if and $ref $ref.name -}}true{{- end -}}{{- end -}}
 {{- end -}}
 
-{{/* Gateway config with chart-computed defaults (signer URL, proxy URL, OpenBao). */}}
+{{/* Gateway config with chart-computed defaults (signer URL, OpenBao). */}}
 {{- define "nautilus-mcp.gatewayComputed" -}}
 {{- $c := dict -}}
 {{- if .Values.tls.enabled -}}
@@ -210,9 +197,6 @@ Usage: include "nautilus-mcp.configEnv" (list $map1 $map2 ...) - later maps win.
 {{- $_ := set $c "NODE_EXTRA_CA_CERTS" "/var/run/nautilus/tls/signer-client/ca.crt" -}}
 {{- else -}}
 {{- $_ := set $c "SIGNER_URL" (printf "http://%s:%v" (include "nautilus-mcp.signerHost" .) .Values.signer.service.port) -}}
-{{- end -}}
-{{- if .Values.waltidProxy.enabled -}}
-{{- $_ := set $c "WALTID_URL" (printf "%s://%s:%v" (ternary "https" "http" .Values.tls.enabled) (include "nautilus-mcp.proxyHost" .) .Values.waltidProxy.port) -}}
 {{- end -}}
 {{- $bao := include "nautilus-mcp.baoAddr" . -}}
 {{- if $bao -}}{{- $_ := set $c "BAO_ADDR" $bao -}}{{- end -}}
@@ -330,13 +314,72 @@ seccompProfile:
 
 {{/* ---------- NetworkPolicy peers ---------- */}}
 
-{{/* Renders `- ipBlock/namespaceSelector/podSelector` peers from {cidrs, except, namespaceSelector, podSelector}. */}}
+{{/*
+How an `except` entry relates to a `cidr` (dict "cidr" "except"): "inside" (a strict
+subset, the only case Kubernetes accepts), "disjoint" (excludes nothing, safe to drop),
+"covers" (the except contains the whole cidr) or "unknown" (IPv6 other than ::/0).
+IPv4: both addresses as 32-bit numbers; they share a network when they agree in the
+shorter prefix's leading bits, i.e. floor(addr / 2^(32-shorter)) is equal.
+*/}}
+{{- define "nautilus-mcp.cidrRelation" -}}
+{{- $c := .cidr | toString -}}
+{{- $e := .except | toString -}}
+{{- $c6 := contains ":" $c -}}
+{{- $e6 := contains ":" $e -}}
+{{- if ne $c6 $e6 -}}
+disjoint
+{{- else if $c6 -}}
+{{- if and (eq $c "::/0") (ne $e "::/0") }}inside{{ else }}unknown{{ end -}}
+{{- else -}}
+{{- $re := `^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}/[0-9]{1,2}$` -}}
+{{- if not (regexMatch $re $c) }}{{ fail (printf "networkPolicy: cidr %q is not an IPv4 CIDR" $c) }}{{ end -}}
+{{- if not (regexMatch $re $e) }}{{ fail (printf "networkPolicy: except %q is not an IPv4 CIDR" $e) }}{{ end -}}
+{{- $cp := splitList "/" $c -}}
+{{- $ep := splitList "/" $e -}}
+{{- $cLen := index $cp 1 | atoi | int64 -}}
+{{- $eLen := index $ep 1 | atoi | int64 -}}
+{{- $cNum := 0 | int64 -}}
+{{- range splitList "." (index $cp 0) }}{{ $cNum = add (mul $cNum 256) (atoi .) | int64 }}{{ end -}}
+{{- $eNum := 0 | int64 -}}
+{{- range splitList "." (index $ep 0) }}{{ $eNum = add (mul $eNum 256) (atoi .) | int64 }}{{ end -}}
+{{- $short := $cLen -}}
+{{- if lt $eLen $cLen }}{{ $short = $eLen }}{{ end -}}
+{{- $block := 1 | int64 -}}
+{{- range until (sub 32 $short | int) }}{{ $block = mul $block 2 | int64 }}{{ end -}}
+{{- if ne (div $cNum $block) (div $eNum $block) -}}
+disjoint
+{{- else if gt $eLen $cLen -}}
+inside
+{{- else -}}
+covers
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Renders `- ipBlock/namespaceSelector/podSelector` peers from {cidrs, except, namespaceSelector, podSelector}.
+Under each cidr only the except entries inside it are emitted; Kubernetes rejects any
+other. An except entry outside the cidr excluded nothing and is dropped. A cidr that an
+except entry fully covers fails the render, since dropping the entry would open a range
+the except list is meant to block.
+*/}}
 {{- define "nautilus-mcp.peers" -}}
 {{- $p := . -}}
-{{- range $p.cidrs }}
+{{- range $cidr := $p.cidrs }}
+{{- $keep := list }}
+{{- range $ex := $p.except }}
+{{- $rel := include "nautilus-mcp.cidrRelation" (dict "cidr" $cidr "except" $ex) }}
+{{- if eq $rel "inside" }}
+{{- $keep = append $keep $ex }}
+{{- else if eq $rel "covers" }}
+{{- fail (printf "networkPolicy: cidr %s lies inside the excluded range %s. Remove one of them; a private destination needs its own peer (e.g. extraGatewayEgress)" $cidr $ex) }}
+{{- else if eq $rel "unknown" }}
+{{- fail (printf "networkPolicy: cannot check except %s against IPv6 cidr %s; only ::/0 takes IPv6 except entries" $ex $cidr) }}
+{{- end }}
+{{- end }}
 - ipBlock:
-    cidr: {{ . }}
-    {{- with $p.except }}
+    cidr: {{ $cidr }}
+    {{- with $keep }}
     except:
       {{- toYaml . | nindent 6 }}
     {{- end }}
@@ -448,9 +491,6 @@ seccompProfile:
 {{- if or (not .Values.tls.signer.existingSecret) (not .Values.tls.gatewayClient.existingSecret) -}}
 {{- fail "without cert-manager, set tls.signer.existingSecret and tls.gatewayClient.existingSecret" -}}
 {{- end -}}
-{{- if and .Values.waltidProxy.enabled (not .Values.tls.waltidProxy.existingSecret) -}}
-{{- fail "without cert-manager, set tls.waltidProxy.existingSecret" -}}
-{{- end -}}
 {{- if and .Values.openbao.enabled (not .Values.tls.openbao.existingSecret) -}}
 {{- fail "without cert-manager, set tls.openbao.existingSecret (and the subchart TLS paths)" -}}
 {{- end -}}
@@ -458,8 +498,11 @@ seccompProfile:
 {{- if and (not .Values.openbao.enabled) (not .Values.existingOpenBao.address) (eq (toString (default "openbao" .Values.signer.config.KEY_BACKEND)) "openbao") -}}
 {{- fail "set existingOpenBao.address or openbao.enabled=true (the signer keeps its key in OpenBao)" -}}
 {{- end -}}
-{{- if and .Values.waltidProxy.enabled (not .Values.waltidProxy.upstream.url) -}}
-{{- fail "waltidProxy.upstream.url is required when waltidProxy.enabled" -}}
+{{- if not .Values.gateway.config.PONTUSX_WALLET_URL -}}
+{{- fail "gateway.config.PONTUSX_WALLET_URL is required (https URL of the organisation's wallet UI)" -}}
+{{- end -}}
+{{- if not (dig "PONTUSX_ACCESS_KEY" "name" "" .Values.gateway.secrets) -}}
+{{- fail "gateway.secrets.PONTUSX_ACCESS_KEY is required (Secret with the organisation's wallet access key)" -}}
 {{- end -}}
 {{- if and .Values.migrations.enabled (not .Values.postgresql.cnpg.enabled) (not .Values.migrations.databaseUrlSecret.name) -}}
 {{- fail "migrations.databaseUrlSecret is required (the schema owner's connection URL)" -}}

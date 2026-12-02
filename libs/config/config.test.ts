@@ -24,7 +24,8 @@ const gatewayEnv = (overrides: Record<string, string | undefined> = {}): NodeJS.
   SIGNER_TLS_CERT: '/tls/tls.crt',
   SIGNER_TLS_KEY: '/tls/tls.key',
   SIGNER_TLS_CA: '/tls/ca.crt',
-  WALTID_URL: 'https://waltid.internal',
+  PONTUSX_WALLET_URL: 'https://wallet.example.com',
+  PONTUSX_ACCESS_KEY_FILE: '/run/secrets/pontusx-access-key',
   NEXTCLOUD_URL: 'https://cloud.example.com',
   NEXTCLOUD_APP_PASSWORD: 'app-password-123',
   BAO_ADDR: 'https://bao.internal:8200',
@@ -105,6 +106,47 @@ describe('signer config', () => {
   it('requires the wallet address for OpenBao', () => {
     invalid(() => loadConfig(signerConfigSchema, signerEnv({ WALLET_ADDRESS: undefined })), 'WALLET_ADDRESS')
     invalid(() => loadConfig(signerConfigSchema, signerEnv({ WALLET_ADDRESS: '0x1234' })), 'WALLET_ADDRESS')
+  })
+
+  it('takes an optional ESCROW_ADDRESS; empty counts as unset', () => {
+    const escrow = '0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02'
+    assert.equal(loadConfig(signerConfigSchema, signerEnv({ ESCROW_ADDRESS: escrow })).ESCROW_ADDRESS, escrow)
+    assert.equal(loadConfig(signerConfigSchema, signerEnv({ ESCROW_ADDRESS: '' })).ESCROW_ADDRESS, undefined)
+    invalid(() => loadConfig(signerConfigSchema, signerEnv({ ESCROW_ADDRESS: 'escrow' })), 'ESCROW_ADDRESS')
+  })
+})
+
+describe('access key', () => {
+  it('keeps PONTUSX_ACCESS_KEY_FILE as a path, for nautilus to read and re-read', () => {
+    const config = loadConfig(gatewayConfigSchema, gatewayEnv())
+    assert.equal(config.PONTUSX_ACCESS_KEY_FILE, '/run/secrets/pontusx-access-key')
+    assert.equal(config.PONTUSX_ACCESS_KEY, undefined)
+    assert.equal(config.PONTUSX_WALLET_URL, 'https://wallet.example.com')
+  })
+
+  it('takes the key directly instead', () => {
+    const config = loadConfig(
+      gatewayConfigSchema,
+      gatewayEnv({ PONTUSX_ACCESS_KEY_FILE: undefined, PONTUSX_ACCESS_KEY: 'pxk_direct' })
+    )
+    assert.equal(config.PONTUSX_ACCESS_KEY, 'pxk_direct')
+  })
+
+  it('needs exactly one of the key and the key file', () => {
+    invalid(() => loadConfig(gatewayConfigSchema, gatewayEnv({ PONTUSX_ACCESS_KEY_FILE: undefined })), 'PONTUSX_ACCESS_KEY_FILE')
+    invalid(() => loadConfig(gatewayConfigSchema, gatewayEnv({ PONTUSX_ACCESS_KEY: 'pxk_direct' })), 'PONTUSX_ACCESS_KEY_FILE')
+  })
+
+  it('takes an optional escrow address for nautilus, and refuses anything else', () => {
+    const escrow = '0x8bA04715B1b210f710426b21A29887EEd4EA6751'
+    assert.equal(loadConfig(gatewayConfigSchema, gatewayEnv({ ESCROW_ADDRESS: escrow })).ESCROW_ADDRESS, escrow)
+    assert.equal(loadConfig(gatewayConfigSchema, gatewayEnv()).ESCROW_ADDRESS, undefined)
+    invalid(() => loadConfig(gatewayConfigSchema, gatewayEnv({ ESCROW_ADDRESS: 'escrow' })), 'ESCROW_ADDRESS')
+  })
+
+  it('needs the wallet URL, over https', () => {
+    invalid(() => loadConfig(gatewayConfigSchema, gatewayEnv({ PONTUSX_WALLET_URL: undefined })), 'PONTUSX_WALLET_URL')
+    invalid(() => loadConfig(gatewayConfigSchema, gatewayEnv({ PONTUSX_WALLET_URL: 'http://wallet.example.com' })), 'PONTUSX_WALLET_URL')
   })
 })
 

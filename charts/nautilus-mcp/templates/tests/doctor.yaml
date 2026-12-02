@@ -1,6 +1,6 @@
 {{- if .Values.tests.enabled }}
 # `helm test`: `cli.js doctor` checks every integration (OIDC discovery and audience,
-# Nextcloud, OpenBao seal state and policy, walt.id login, node, RPC, balance) with the
+# Nextcloud, OpenBao seal state and policy, wallet access key, node, RPC, balance) with the
 # gateway's configuration, ServiceAccount and network role, and prints a pass/fail table.
 apiVersion: v1
 kind: Pod

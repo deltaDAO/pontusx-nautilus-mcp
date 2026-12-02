@@ -76,7 +76,7 @@
         },
         "CHAIN_ID": {
           "type": "string",
-          "description": "Chain id",
+          "description": "Chain id; empty: 11155420 (OP Sepolia)",
           "pattern": "^$|^[0-9]+$"
         },
         "RPC_URL": {
@@ -138,7 +138,7 @@
             },
             "CHAIN_ID": {
               "type": "string",
-              "description": "Chain id",
+              "description": "Chain id; empty: 11155420 (OP Sepolia)",
               "pattern": "^$|^[0-9]+$"
             },
             "ALLOW_INSECURE_HTTP": {
@@ -163,6 +163,10 @@
             },
             "KEYCLOAK_GATEWAY_CLIENT_ID": {
               "type": "string"
+            },
+            "KEYCLOAK_MCP_ALLOWED_CLIENTS": {
+              "type": "string",
+              "description": "Comma separated client ids (azp) whose tokens may call /mcp"
             },
             "KEYCLOAK_SIGNER_CLIENT_ID": {
               "type": "string"
@@ -212,6 +216,16 @@
                 "0"
               ]
             },
+            "S3_NODE_FORCE_PATH_STYLE": {
+              "type": "string",
+              "enum": [
+                "",
+                "true",
+                "false",
+                "1",
+                "0"
+              ]
+            },
             "IPFS_UPLOAD_URL": {
               "type": "string"
             },
@@ -242,16 +256,14 @@
               "description": "Defaults to the in-cluster signer",
               "pattern": "^$|^https?://"
             },
-            "WALTID_URL": {
+            "PONTUSX_WALLET_URL": {
               "type": "string",
-              "description": "Defaults to the walt.id proxy",
-              "pattern": "^$|^https?://"
+              "description": "https URL of the organisation's wallet UI (API gateway at <url>/api/gateway)",
+              "pattern": "^$|^https://"
             },
-            "WALTID_WALLET_ID": {
-              "type": "string"
-            },
-            "WALTID_DID": {
-              "type": "string"
+            "PONTUSX_ORGANIZATION": {
+              "type": "string",
+              "description": "Organisation the access key must belong to"
             },
             "TRUSTED_VERIFIERS": {
               "type": "string",
@@ -312,6 +324,11 @@
               "type": "string",
               "pattern": "^$|^0x[0-9a-fA-F]{40}$"
             },
+            "ESCROW_ADDRESS": {
+              "type": "string",
+              "pattern": "^$|^0x[0-9a-fA-F]{40}$",
+              "description": "Escrow paid compute funds; must be the one the node quotes (OP Sepolia pontusx-node: v1 EnterpriseEscrow 0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02)"
+            },
             "MAX_PER_ORDER": {
               "type": "string",
               "pattern": "^$|^[0-9]+(\\.[0-9]+)?$"
@@ -329,6 +346,22 @@
               "pattern": "^$|^[0-9]+$"
             },
             "JOB_DEADLINE_MINUTES": {
+              "type": "string",
+              "pattern": "^$|^[0-9]+$"
+            },
+            "DEADLINE_GRACE_SECONDS": {
+              "type": "string",
+              "pattern": "^$|^[0-9]+$"
+            },
+            "DOWNLOAD_TIMEOUT_SECONDS": {
+              "type": "string",
+              "pattern": "^$|^[0-9]+$"
+            },
+            "MAX_DOWNLOAD_BYTES": {
+              "type": "string",
+              "pattern": "^$|^[0-9]+$"
+            },
+            "NEXTCLOUD_UPLOAD_TIMEOUT_SECONDS": {
               "type": "string",
               "pattern": "^$|^[0-9]+$"
             }
@@ -352,7 +385,8 @@
               "S3_READ_ACCESS_KEY_ID",
               "S3_READ_SECRET_ACCESS_KEY",
               "RPC_URL",
-              "VERIFICATION_RPC_URL"
+              "VERIFICATION_RPC_URL",
+              "PONTUSX_ACCESS_KEY"
             ]
           },
           "additionalProperties": {
@@ -400,6 +434,7 @@
                     "S3_READ_SECRET_ACCESS_KEY",
                     "RPC_URL",
                     "VERIFICATION_RPC_URL",
+                    "PONTUSX_ACCESS_KEY",
                     "BAO_TOKEN"
                   ]
                 }
@@ -545,7 +580,7 @@
             },
             "CHAIN_ID": {
               "type": "string",
-              "description": "Chain id",
+              "description": "Chain id; empty: 11155420 (OP Sepolia)",
               "pattern": "^$|^[0-9]+$"
             },
             "ALLOW_INSECURE_HTTP": {
@@ -599,6 +634,11 @@
               "type": "string",
               "description": "Wallet address generated in the key ceremony",
               "pattern": "^$|^0x[0-9a-fA-F]{40}$"
+            },
+            "ESCROW_ADDRESS": {
+              "type": "string",
+              "pattern": "^$|^0x[0-9a-fA-F]{40}$",
+              "description": "The only escrow the wallet may fund and authorise; empty: gateway.config.ESCROW_ADDRESS, or every escrow of the chain in use when that is empty too"
             },
             "RECEIPT_TIMEOUT_SECONDS": {
               "type": "string",
@@ -813,14 +853,6 @@
             }
           }
         },
-        "waltidProxy": {
-          "type": "object",
-          "properties": {
-            "existingSecret": {
-              "type": "string"
-            }
-          }
-        },
         "openbao": {
           "type": "object",
           "properties": {
@@ -831,81 +863,6 @@
               "type": "string"
             }
           }
-        }
-      }
-    },
-    "waltidProxy": {
-      "type": "object",
-      "properties": {
-        "enabled": {
-          "type": "boolean"
-        },
-        "image": {
-          "type": "object",
-          "properties": {
-            "repository": {
-              "type": "string"
-            },
-            "tag": {
-              "type": "string"
-            },
-            "digest": {
-              "type": "string",
-              "description": "sha256 digest",
-              "pattern": "^$|^sha256:[a-f0-9]{64}$"
-            },
-            "pullPolicy": {
-              "type": "string"
-            }
-          }
-        },
-        "replicaCount": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "port": {
-          "type": "integer"
-        },
-        "upstream": {
-          "type": "object",
-          "properties": {
-            "url": {
-              "type": "string",
-              "pattern": "^$|^https?://"
-            },
-            "caSecret": {
-              "type": "object",
-              "properties": {
-                "name": {
-                  "type": "string"
-                },
-                "key": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        },
-        "verifyClient": {
-          "type": "boolean"
-        },
-        "clientMaxBodySize": {
-          "type": "string"
-        },
-        "resources": {
-          "type": "object"
-        },
-        "podAnnotations": {
-          "type": "object"
-        },
-        "nodeSelector": {
-          "type": "object"
-        },
-        "tolerations": {
-          "type": "array"
-        },
-        "affinity": {
-          "type": "object"
         }
       }
     },
@@ -1070,38 +1027,6 @@
           }
         },
         "keycloak": {
-          "type": "object",
-          "properties": {
-            "cidrs": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            "except": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            "namespaceSelector": {
-              "type": "object"
-            },
-            "podSelector": {
-              "type": "object"
-            },
-            "port": {
-              "type": "integer"
-            },
-            "ports": {
-              "type": "array",
-              "items": {
-                "type": "integer"
-              }
-            }
-          }
-        },
-        "waltid": {
           "type": "object",
           "properties": {
             "cidrs": {

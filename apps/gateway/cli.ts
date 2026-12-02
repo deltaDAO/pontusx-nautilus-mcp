@@ -323,7 +323,7 @@ async function doctor(): Promise<boolean> {
     try {
       for (const [name, token] of [
         ['Nextcloud', NEXTCLOUD],
-        ['walt.id', WALTID]
+        ['wallet (access key)', WALTID]
       ] as const) {
         await run(name, async () => {
           const service = context.get<NextcloudService | WaltIdService>(token, { strict: false })
@@ -548,7 +548,7 @@ async function setupKeycloak(outFile: string | undefined, extraRedirects: string
     'ocean:read': 'Search assets, browse the publish folder, read jobs',
     'ocean:publish': 'Publish, edit, price and revoke assets; manage secrets',
     'ocean:consume': 'Buy access and run compute jobs',
-    'ocean:admin': 'Audit queries and credential import'
+    'ocean:admin': 'Audit queries and the organisation credentials page'
   }
   for (const role of ROLES) report(`role ${role}`, await admin.ensureRole(gateway.id, role, descriptions[role]))
 

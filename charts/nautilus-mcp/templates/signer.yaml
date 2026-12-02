@@ -52,7 +52,7 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
       annotations:
-        checksum/config: {{ list $computed .Values.config .Values.signer.config .Values.signer.policy | toJson | sha256sum }}
+        checksum/config: {{ list $computed .Values.config (pick .Values.gateway.config "ESCROW_ADDRESS") .Values.signer.config .Values.signer.policy | toJson | sha256sum }}
         {{- with .Values.signer.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -81,7 +81,7 @@ spec:
               containerPort: {{ $port }}
               protocol: TCP
           env:
-            {{- include "nautilus-mcp.configEnv" (list $computed (pick .Values.config "NODE_ENV" "LOG_LEVEL" "KEYCLOAK_ISSUER" "CHAIN_ID" "RPC_URL" "ALLOW_INSECURE_HTTP") .Values.signer.config) | nindent 12 }}
+            {{- include "nautilus-mcp.configEnv" (list $computed (pick .Values.config "NODE_ENV" "LOG_LEVEL" "KEYCLOAK_ISSUER" "CHAIN_ID" "RPC_URL" "ALLOW_INSECURE_HTTP") (pick .Values.gateway.config "ESCROW_ADDRESS") .Values.signer.config) | nindent 12 }}
             {{- include "nautilus-mcp.secretEnv" .Values.signer.secrets | nindent 12 }}
             {{- with .Values.signer.extraEnv }}
             {{- toYaml . | nindent 12 }}

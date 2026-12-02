@@ -9,7 +9,6 @@ import {
   GATEWAY_CONFIG,
   type GatewayConfig,
   LOGGER,
-  type Principal,
   SECRET_REGISTRY
 } from '../../contracts.js'
 import { CONFIRMATION_WINDOW_MS, JobServiceImpl, tokenMatches } from '../jobs/job.service.js'
@@ -259,94 +258,57 @@ export function parseOrigins(input: string, allowHttp: boolean): { list: string[
   return { list: [...list] }
 }
 
-/** Admins import the organisation's Gaia-X credentials into walt.id. */
+/**
+ * Admins see what the organisation's wallet access key may present. Credentials and the
+ * key's scope are managed on the wallet UI (its Credentials and Access keys pages); the
+ * gateway's key can neither import nor list credential documents.
+ */
 @Controller('admin')
 export class AdminPageController {
   constructor(
+    @Inject(GATEWAY_CONFIG) private readonly config: GatewayConfig,
     @Inject(SessionService) private readonly sessions: SessionService,
     @Inject(Peers) private readonly peers: Peers,
-    @Inject(AUDIT) private readonly audit: AuditRecorder,
-    @Inject(SECRET_REGISTRY) private readonly registry: SecretRegistry,
-    @Inject(LOGGER) private readonly logger: Logger
+    @Inject(SECRET_REGISTRY) private readonly registry: SecretRegistry
   ) {}
 
   @Get('credentials')
   async show(@Req() req: Request, @Res() res: Response): Promise<void> {
     const session = await requireSession(this.sessions, req, res, 'ocean:admin')
     if (!session) return
-    await this.render(res, session)
-  }
 
-  private async render(res: Response, session: WebSession, notice?: { kind: 'ok' | 'error'; text: string }) {
-    let list
+    const wallet = this.config.PONTUSX_WALLET_URL
+    let body
     try {
-      const credentials = guardOutput(await this.peers.waltid.listCredentials(), this.registry).value
-      list = credentials.length
-        ? html`<table><tr><th>Id</th><th>Types</th><th>Issuer</th><th>Valid</th></tr>${credentials.map(
-            (credential) =>
-              html`<tr><td>${credential.id}</td><td>${credential.types.join(', ')}</td><td>${credential.issuer ?? ''}</td><td>${
-                credential.validFrom ?? '?'
-              } – ${credential.validUntil ?? '?'}</td></tr>`
-          )}</table>`
-        : html`<p class="muted">No credentials yet.</p>`
+      const scope = guardOutput(await this.peers.waltid.keyScope(), this.registry).value
+      body = html`<div class="card">${definitionList({
+        'Access key': `${scope.keyId} (${scope.keyName})`,
+        Organisation: scope.organization,
+        'Acts from': `wallet ${scope.walletId}, address ${scope.address}`,
+        Rights: scope.scopes.join(', ') || 'none',
+        'Presents as the organisation': scope.presentAsOrg ? 'yes' : 'no',
+        'Answers unbound requests': scope.unboundRequests ? 'yes' : 'no',
+        Expires: scope.expiresAt
+      })}</div>
+<h2>Credentials the key may present</h2>
+<div class="card">${
+        scope.credentialIds.length
+          ? html`<ul>${scope.credentialIds.map((id) => html`<li><code>${id}</code></li>`)}</ul>`
+          : html`<p class="muted">None. Add the organisation's Gaia-X credentials to the key's scope.</p>`
+      }</div>`
     } catch (error) {
-      list = html`<p class="muted">The wallet cannot be reached: ${guardOutput((error as Error).message, this.registry).value}</p>`
+      body = html`<div class="card error"><p>The wallet cannot be reached with the access key: ${
+        guardOutput((error as Error).message, this.registry).value
+      }</p></div>`
     }
     sendPage(
       res,
-      notice?.kind === 'error' ? 400 : 200,
+      200,
       'Organisation credentials',
-      html`${notice ? html`<div class="card ${notice.kind}"><p>${notice.text}</p></div>` : ''}
-<div class="card">${list}</div>
-<h2>Import a credential</h2>
-<form method="post" action="/admin/credentials" autocomplete="off">
-${csrfField(session.csrf)}
-<label for="jwt">Verifiable credential (signed JWT, as issued by the GXDCH)</label>
-<textarea id="jwt" name="jwt" required maxlength="65536"></textarea>
-<label for="did">DID the credential belongs to</label>
-<input type="text" id="did" name="did" required maxlength="512" placeholder="did:web:example.com">
-<button class="primary" type="submit">Import</button>
-</form>`,
+      html`${body}
+<p class="muted">Import credentials on the wallet UI's Credentials page and choose what this key may present on its
+Access keys page: <a href="${`${wallet}/credentials`}">${wallet}/credentials</a>, <a href="${`${wallet}/access-keys`}">${wallet}/access-keys</a>.</p>`,
       session.principal.username
     )
-  }
-
-  @Post('credentials')
-  async import(@Req() req: Request, @Res() res: Response): Promise<void> {
-    const session = await requireSession(this.sessions, req, res, 'ocean:admin')
-    if (!session) return
-    if (!this.sessions.csrfValid(session, field(req, '_csrf'))) {
-      sendMessage(res, 403, 'Not allowed', 'The form has expired. Reload the page and try again.', 'error', session.principal.username)
-      return
-    }
-    const jwt = field(req, 'jwt').trim()
-    const did = field(req, 'did').trim()
-    this.registry.register(jwt)
-    if (!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$/.test(jwt))
-      return this.render(res, session, { kind: 'error', text: 'The credential must be a compact JWT (three dot-separated parts).' })
-    if (!/^did:[a-z0-9]+:[A-Za-z0-9._:%-]+$/.test(did))
-      return this.render(res, session, { kind: 'error', text: 'Enter a valid DID, for example did:web:example.com.' })
-
-    const requestId = randomUUID()
-    const admin: Principal = session.principal
-    try {
-      const summary = await this.peers.waltid.importCredential(jwt, did, admin)
-      await this.audit.record({
-        action: 'page.credential_import',
-        outcome: 'succeeded',
-        principal: admin,
-        args: { did, types: summary.types, issuer: summary.issuer },
-        credentialIds: [summary.id],
-        requestId
-      })
-      await this.render(res, session, { kind: 'ok', text: `Imported credential ${summary.id} (${summary.types.join(', ')}).` })
-    } catch (error) {
-      const message = guardOutput((error as Error).message, this.registry).value
-      this.logger.warn({ requestId, err: message }, 'credential import failed')
-      await this.audit
-        .record({ action: 'page.credential_import', outcome: 'failed', principal: admin, args: { did }, detail: message, requestId })
-        .catch(() => undefined)
-      await this.render(res, session, { kind: 'error', text: `Import failed: ${message}` })
-    }
   }
 }

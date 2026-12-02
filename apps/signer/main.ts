@@ -9,7 +9,7 @@ import { createFetch } from '../../libs/http/tls-fetch.js'
 import { OpenBaoClient } from '../../libs/openbao/index.js'
 import { KeycloakTokenVerifier } from '../../libs/oidc/index.js'
 import { SecretRegistry } from '../../libs/secrets/index.js'
-import { compilePolicy, type CompiledPolicy } from '../../libs/tx-policy/index.js'
+import { compilePolicy, type CompiledPolicy, DEFAULT_ESCROW_LIMITS } from '../../libs/tx-policy/index.js'
 import { createSignerApp } from './app.js'
 import { FactoryChainView } from './chain-view.js'
 import { type KeyBackend, LocalKeyBackend, OpenBaoKeyBackend } from './key-backend.js'
@@ -60,7 +60,17 @@ function policySummary(policy: CompiledPolicy) {
       fixedRateExchanges: config.fixedRateExchanges,
       dispensers: config.dispensers,
       escrows: config.escrows,
+      legacyEscrows: config.legacyEscrows,
+      retiredEscrows: config.retiredEscrows,
       paymentTokens: config.paymentTokens
+    },
+    escrowLimits: {
+      escrowPayees: config.escrowPayees,
+      escrowMaxLockedAmount: config.escrowMaxLockedAmount ?? 'maxTokenApprovalPerDay',
+      escrowMaxLockSeconds: config.escrowMaxLockSeconds ?? DEFAULT_ESCROW_LIMITS.maxLockSeconds,
+      escrowMaxLockCounts: config.escrowMaxLockCounts ?? DEFAULT_ESCROW_LIMITS.maxLockCounts,
+      escrowMaxExpirySeconds: config.escrowMaxExpirySeconds ?? DEFAULT_ESCROW_LIMITS.maxExpirySeconds,
+      escrowRequireExpiry: config.escrowRequireExpiry ?? false
     },
     functions: config.functions,
     caps: {
@@ -84,7 +94,7 @@ async function main(log: Logger, config: SignerConfig) {
   // the signature to the wallet address. The digest is random and the signature discarded.
   await key.signDigest(hexlify(randomBytes(32)))
 
-  const policy = compilePolicy(loadPolicy(config.CHAIN_ID, config.POLICY_FILE))
+  const policy = compilePolicy(loadPolicy(config.CHAIN_ID, config.POLICY_FILE, config.ESCROW_ADDRESS))
   const chain = new FactoryChainView(provider, policy.config.factory)
   const signing = new SigningService(
     key,
@@ -134,10 +144,10 @@ try {
 }
 const registry = new SecretRegistry(FOREVER_MS)
 // The RPC URL often carries a provider API key.
-registry.register(config.RPC_URL)
-registry.register(config.BAO_TOKEN)
-registry.register(config.LOCAL_PRIVATE_KEY)
-registry.register(config.LOCAL_PRIVATE_KEY?.replace(/^0x/, ''))
+registry.register(config.RPC_URL, { permanent: true })
+registry.register(config.BAO_TOKEN, { permanent: true })
+registry.register(config.LOCAL_PRIVATE_KEY, { permanent: true })
+registry.register(config.LOCAL_PRIVATE_KEY?.replace(/^0x/, ''), { permanent: true })
 const log = createLogger(config.LOG_LEVEL, registry)
 
 main(log, config).catch((error: unknown) => {

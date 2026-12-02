@@ -2,15 +2,16 @@
 
 Status: draft for the G0 review (threat model sign-off), 2026-10-29.
 
-Session tokens (walt.id, ocean-node JWT) are kept **in worker memory only**, never in Postgres, so the database holds no live credential.
+Session tokens (wallet access tokens, ocean-node JWT) are kept **in worker memory only**, never in Postgres, so the database holds no live credential.
 Scope: letting AI agents publish and consume Ocean Enterprise assets through
-`@deltadao/nautilus` 2.0.0-beta.3. The customer:
+`@deltadao/nautilus` 2.0.0-beta.4, against nodes with the native SSI module (pontusx-node:
+ocean-node with walt.id verifier-api2). The customer:
 
 - signs users in with its existing Keycloak,
 - keeps its data in Nextcloud,
-- operates **one shared organisation wallet**, which signs every transaction and
-  also logs in to the walt.id wallet that holds the organisation's Gaia-X
-  participant credentials.
+- operates **one shared organisation wallet**, which signs every transaction, and an
+  **access key** for the organisation's walt.id wallet-api2, which holds the
+  organisation's Gaia-X participant credentials.
 
 The proof of concept is this repository.
 
@@ -62,7 +63,7 @@ The design therefore relies only on non-experimental pieces:
 | nautilus beta.3 | Its nonce guard covers one process only. Remote signers are treated as "wallet-managed" (no nonce is set). Per-NFT lock, escrow lock, and `serializeSigned` per address. | `nautilus/src/utils/nonceGuard.ts:351`, `nautilus/src/node/OceanNodeClient.ts` |
 | nautilus known limitations | Parallel buys of the same service from one key revert. Only one download URL at a time per consumer and node. A second `access()` within 2 blocks pays again. | `nautilus/docs/pages/docs/known-limitations.mdx` |
 | signer-server | An in-memory queue and nonce cache per `chainId:address`; only a single instance is safe. Waits up to 180 s for the receipt. | `signer-server/src/signer/signer.service.ts:194` |
-| walt.id web3 login | Stateless 7-day JWT; one account can hold several sessions at once. The challenge key is generated per process, so several instances need sticky sessions. | `waltid-identity/waltid-libraries/auth/waltid-ktor-authnz/.../methods/Web3.kt` |
+| wallet access keys | An organisation admin issues a key (`pxk_`) on the wallet UI. nautilus exchanges it at `<wallet UI>/api/gateway` for 10-minute DPoP-bound tokens (`pxt_`), one DPoP key per process, so replicas need no shared state (up to the key's `maxLiveTokens`, default 20). | `nautilus/src/identity/waltid/accessKey.ts`, `pontusx-wallet-ui/docs/access-keys.md` |
 
 **Conclusion:** use a durable queue in Postgres that runs **one signed write at a
 time per wallet**, enforced by a Postgres advisory lock so it also holds across
@@ -94,17 +95,19 @@ needed here.
 
 ### 1.5 Gaia-X participant credentials
 
-What nautilus already supports:
-- It presents credentials when a policy server asks, through
-  `WaltIdCredentialProvider` and OpenID4VP to the walt.id verifier (called by the
-  policy server).
+What nautilus supports (2.0.0-beta.4):
+- It opens an SSI session at the node (`ssiInitiate`) for every service gated by an
+  `SSIpolicyV2` entry and presents through `WalletApi2CredentialProvider` (OpenID4VP 1.0,
+  DCQL) from walt.id wallet-api2, with an access key (`withAccessKey`). Nodes with a policy
+  server are not supported any more.
 - The identity guide documents Gaia-X `vc+jwt` credentials. **holder-binding
   must be left out** for them, because `gx:LegalPerson` uses a URL as its subject
   (`nautilus/docs/pages/docs/guides/identity.mdx:365`). The consequence is that
   the credentials behave like bearer tokens.
 
-What walt.id offers: the wallet-api imports signed VC JWTs through
-`POST /wallet-api/wallet/{id}/credentials/import`.
+Credentials are imported and managed on the organisation's wallet UI. An access key cannot
+import, list or export credential documents: it reads its own scope (`GET auth/account`:
+wallet, rights, credential ids) and presents.
 
 ### 1.6 Licensing (resale)
 
@@ -130,7 +133,7 @@ results, audit queries or resources. A secret here means:
 
 - passwords, API keys and access tokens;
 - Nextcloud share passwords;
-- the node JWT and the walt.id session token;
+- the node JWT, the wallet access key and its access tokens;
 - signed download URLs (they work as bearer links);
 - raw credential JWTs, including the Gaia-X VCs;
 - private keys.
@@ -144,8 +147,8 @@ Each rule and how it is enforced:
 | --- | --- |
 | Secrets are entered by a human, outside the agent | URL-mode elicitation to the gateway's secret page. No tool takes a secret value as an argument: tool input schemas reject fields that look like secrets, and `headers` values must be `{ secretRef }` |
 | Secrets are resolved only where they are used | `SecretResolver` runs only in the queue worker, right before nautilus encrypts the file object through the node |
-| Nothing secret is returned | `list_secrets` returns metadata only (id, purpose, allowed origins, created). `access_asset` delivers into Nextcloud and returns a path, never the signed URL. `list_credentials` returns type, issuer and validity, never the JWT. Share passwords, node JWTs and walt.id tokens never leave their module |
-| A safety net for anything missed | **Output guard** on every tool result and error. It redacts (a) every secret value resolved or created in that process (the values are kept only in process memory, for 24 h, so they can be matched), (b) JWT/JWS patterns, (c) `Authorization`/`Bearer`/`Basic` values, (d) credentials inside URLs (`user:pass@`, `signature=`, `token=`). Each redaction is audited as an event |
+| Nothing secret is returned | `list_secrets` returns metadata only (id, purpose, allowed origins, created). `access_asset` delivers into Nextcloud and returns a path, never the signed URL. `list_credentials` returns the credential ids in the access key's scope, never a credential. Share passwords, node JWTs, the access key and its tokens never leave their module (nautilus holds the key and the tokens) |
+| A safety net for anything missed | **Output guard** on every tool result and error. It redacts (a) every secret value resolved or created in that process (the values are kept only in process memory, for 24 h, so they can be matched; credentials from the configuration, such as an inline `PONTUSX_ACCESS_KEY`, for the life of the process), (b) JWT/JWS patterns, (c) `Authorization`/`Bearer`/`DPoP`/`Basic` values and wallet access keys and tokens (`pxk_`, `pxt_`, also inside a word and base64-encoded), (d) credentials inside URLs (`user:pass@`, `signature=`, `token=`). Each redaction is audited as an event |
 | Logs and the audit trail never hold secrets | pino redaction paths plus the same guard on audit args; nautilus's redacting logger; `NAUTILUS_DEBUG` off |
 | Tested | The G2 suite plants canary secrets and fails if any tool result, error, job result, audit query or log line contains one |
 
@@ -158,7 +161,7 @@ Agent host ──OAuth 2.1 (customer Keycloak)──▶ gateway (NestJS 12, MCP 
    │                                            ├─ jobs (Postgres, SKIP LOCKED + advisory lock per wallet)
    │                                            │    worker ─ Nautilus.create(SignerClient)
    │                                            │           ─mTLS─▶ signer (separate pod, tx policy) ─▶ OpenBao secp256k1
-   │                                            │    worker ─ WaltIdHttpWallet ─▶ walt.id route-allowlist proxy ─▶ walt.id
+   │                                            │    worker ─ WalletApi2CredentialProvider (access key, DPoP) ─▶ wallet UI /api/gateway ─▶ wallet-api2
    │                                            ├─ secrets ─▶ OpenBao KV v2 (separate mount) | env
    │                                            ├─ Nextcloud (service account, publish group folder)
    │                                            ├─ DDO store: IPFS (default) | customer S3 ◀── ocean-node indexer fetches
@@ -186,8 +189,9 @@ Agent host ──OAuth 2.1 (customer Keycloak)──▶ gateway (NestJS 12, MCP 
   - It signs inside the secp256k1 plugin and stores secrets in KV v2 on a
     separate mount.
   - It unseals through a cloud KMS, or with Shamir key shares held offline.
-- **walt.id route-allowlist proxy** lets through only login, listing credential
-  metadata, matching, presenting, credential import and logout.
+- **The organisation's wallet** (walt.id wallet-api2 behind the wallet UI, deltaDAO/pontusx-wallet-ui)
+  is reached only through the wallet UI's API gateway, which lets an access token call
+  only its account, the wallet list and the presentation handle routes.
 - **DDO store** (§3.8): IPFS by default (a Kubo node or a pinning service), or the
   customer's own S3-compatible bucket. It holds the node-encrypted DDO envelopes the
   ocean-node indexes.
@@ -195,46 +199,47 @@ Agent host ──OAuth 2.1 (customer Keycloak)──▶ gateway (NestJS 12, MCP 
   (`0xD35141583f374d401fee1BFdDc35910E1D33a588`, 6 decimals) as the default payment token for
   paid assets. Other chains need `CHAIN_ID` and `RPC_URL`.
 
-### 3.1a Who runs what (hosted walt.id)
+### 3.1a Who runs what (organisation wallet)
 
 The customer runs the gateway, the signer and OpenBao (key custody stays with the
-customer), plus Postgres next to its own Keycloak and Nextcloud. **The vendor hosts the
-walt.id wallet** that holds the organisation's Gaia-X credentials and its did:web key.
+customer), plus Postgres next to its own Keycloak and Nextcloud. **The wallet operator runs
+the wallet UI and walt.id wallet-api2** that hold the organisation's Gaia-X credentials and
+its did:web key.
 
 | Component | Operator | Notes |
 | --- | --- | --- |
-| gateway, signer, OpenBao, Postgres | customer | Helm chart `charts/nautilus-mcp`, `waltidProxy.enabled: false` |
+| gateway, signer, OpenBao, Postgres | customer | Helm chart `charts/nautilus-mcp` |
 | Keycloak, Nextcloud | customer (existing) | |
-| walt.id wallet-api + route-allowlist proxy | **vendor** | Same proxy image and allowlist (`charts/nautilus-mcp/files/waltid-proxy/allowlist.conf`), run in front of the hosted wallet |
+| wallet UI (API gateway) + wallet-api2 | wallet operator | The API gateway (`/api/gateway`) is the only route the access key and its tokens reach |
 
-**How the gateway authenticates to the hosted wallet (signer login).** It uses the
-walt.id web3 login: `GET auth/account/web3/nonce`, then the organisation wallet signs the
-challenge through the signer, then `POST auth/account/web3/signed`. The account is the
-organisation's address. That means:
+**How the gateway authenticates to the wallet (access key).** An admin of the
+organisation issues an access key on the wallet UI's Access keys page: acting from the
+organisation wallet of the signer's address, with only the `present` right and the
+credentials the agents need (plus "answer unbound requests" for today's Gaia-X sessions),
+an IP allowlist and an expiry. The key is mounted into the gateway as a file. nautilus
+exchanges it for 10-minute access tokens bound by DPoP to a key that exists only in the
+worker's memory, renews them, and reads the file again when the key is refused, so a
+rotated key needs no restart. That means:
 
-- No shared secret or client credential exists between customer and vendor. Proof of
-  control over the organisation key is the credential.
-- Only the signer can produce the login. Its message policy accepts the walt.id challenge
-  only in the exact form `{nonce: 32 bytes, exp ≤ 10 min}`, and every login appears in the
-  signer's log with the request id.
-- The vendor's walt.id serves each customer under its own address, which keeps tenants
-  apart. The vendor must not allow address-based login without signature verification
-  (the legacy `address` login type stays disabled).
+- The key is a bearer secret held by the customer. Its scope bounds what a leaked key can do:
+  present the listed credentials, from the allowlisted IPs, until it expires or an admin
+  revokes it (effective within a minute). It cannot sign DDOs, import, list or export
+  credentials, or move funds.
+- The signer no longer signs any wallet login: its message policy has no walt.id template.
+- The gateway pins the key to the organisation wallet's address, and names the Keycloak
+  `sub` of each job as `X-Access-Key-Actor`, which the wallet records (unverified) in the
+  key's activity.
 
 **Consequences:**
 
-- **The route-allowlist proxy must run on the vendor side.** A proxy in the customer's
-  cluster cannot stop a compromised gateway, because the gateway could call the hosted
-  wallet directly. The vendor's proxy therefore blocks key export and sign, credential
-  deletion and the other routes for every web3 session.
-- **The vendor is in the trusted computing base for the organisation's identity** (Gaia-X
-  credentials, did:web key), not for its funds. Funds stay behind the customer's signer
-  and its policy.
-- **Session replay window:** walt.id does not consume the login nonce (`Web3.kt`), so a
-  captured signed challenge works for up to 5 minutes. Over TLS that requires a MITM.
-  The `Web3.kt` patch (single-use nonce, domain binding) should ship on the vendor's
-  walt.id.
-- The customer restricts gateway egress to the vendor's address range
+- **The wallet operator is in the trusted computing base for the organisation's identity**
+  (Gaia-X credentials, did:web key), not for its funds. Funds stay behind the customer's
+  signer and its policy.
+- The route restriction is the wallet UI's API gateway and wallet-api2's scope checks, on the
+  wallet operator's side. A compromised gateway can present the key's credentials to any
+  verifier that signs its requests; the gateway's own `TRUSTED_VERIFIERS` check does not hold
+  against a compromised gateway. The key's credential scope and IP allowlist do.
+- The customer may restrict gateway egress to the wallet UI's address range
   (`networkPolicy.externalEgress.cidrs`).
 
 ### 3.2 Identity and authorization
@@ -255,7 +260,7 @@ Client roles on `nautilus-mcp-gateway` map to tool scopes:
 | `ocean:read` | `whoami`, `search_assets`, `get_asset`, `list_compute_envs`, `get_compute_status`, `nextcloud_browse`, `list_credentials`, `verify_gaiax_participant`, `get_job` |
 | `ocean:publish` | `publish_asset`, `edit_asset`, `set_price`, `revoke_asset`, `request_secret`, `list_secrets` |
 | `ocean:consume` | `access_asset`, `start_compute`, `get_compute_result` |
-| `ocean:admin` | `audit_query`, credential import page |
+| `ocean:admin` | `audit_query`, access key scope page (`/admin/credentials`) |
 
 The signer authorizes **by `azp` (the calling client)**. It maps that client to a
 wallet in its own configuration and never trusts a `walletId` claim in the token.
@@ -307,17 +312,27 @@ and a CSRF token, and loads no third-party JavaScript.
 
 ### 3.6 Gaia-X
 
-- An admin imports the GXDCH-issued credentials through the admin page:
-  `gx:LegalPerson`, registration number, terms and conditions, compliance.
+- An admin imports the GXDCH-issued credentials on the wallet UI (`gx:LegalPerson`,
+  registration number, terms and conditions, compliance) and adds the ones agents may
+  present to the access key's scope.
 - Presenting:
-  - Happens only when the verifier's `response_uri` host **and** the asset's node
-    are on the configured allowlist, and the credential types and issuers match
-    the configured selection.
-  - Expiry is checked first.
-  - Every presentation is audited.
-- The `gaiaX` publish preset requests `gx:LegalPerson` from trusted issuers, with
-  the `signature` VP policy, no `holder-binding`, and a mandatory address allow
-  list.
+  - Happens only when the asset's node is on `TRUSTED_NODES`, and the request's
+    `request_uri`, the verifier host the node announces and the `response_uri` are on
+    `TRUSTED_VERIFIERS`, host and port (an entry without port means 443; `host:*` allows
+    any port). A request that repeats a parameter is refused. nautilus also checks the
+    request against the node's announced verifier, its DCQL queries and `transaction_data`.
+  - Only credentials in the key's scope can be presented. nautilus's default choice picks
+    the first match that satisfies each requirement, after the gateway ranks the matches:
+    valid now before expired or not yet valid, then issuers on `GAIAX_TRUSTED_ISSUERS`
+    before others. Nothing is dropped; the verifier checks expiry and issuer.
+  - Every presentation and refusal is audited with the credential ids and the verifier. The
+    attempt is audited (`requested`) before the wallet submits; if that write fails, the
+    wallet declines and nothing is sent. The outcome (`succeeded`, `failed`, `denied`)
+    follows.
+- The `gaiaX` publish preset writes an `SSIpolicyV2` entry: each `GAIAX_CREDENTIAL_TYPES`
+  type as a `jwt_vc_json` DCQL query with `allowed_issuer` = `GAIAX_TRUSTED_ISSUERS`, the
+  VC policies `signature`, `expiration`, `not_before`, no consumer binding, and a mandatory
+  address allow list.
 
 ### 3.7 Audit
 
@@ -383,21 +398,22 @@ Assets:
 
 | Asset | Value | Where it lives |
 | --- | --- | --- |
-| A1 org key | funds, publishing authority, walt.id login | OpenBao plugin |
-| A2 Gaia-X credentials | the organisation's legal identity in data spaces | walt.id |
-| A3 did:web key | signs presentations and credentials | walt.id |
+| A1 org key | funds, publishing authority | OpenBao plugin |
+| A2 Gaia-X credentials | the organisation's legal identity in data spaces | walt.id wallet-api2 |
+| A3 did:web key | signs presentations and credentials | walt.id wallet-api2 |
+| A3a wallet access key | presenting the credentials in its scope | Kubernetes Secret, gateway memory |
 | A4 data secrets, share passwords | access to customer data | OpenBao KV, inside node-encrypted DDOs |
 | A5 customer data | confidential business data | Nextcloud |
 | A6 audit log | accountability | Postgres |
 
 Actors:
 - **T1** a prompt-injected agent: hostile DDO metadata, hostile Nextcloud file
-  contents, hostile policy-server error text;
+  contents, hostile node or verifier error text;
 - **T2** an insider with a low role;
 - **T3** a compromised gateway (RCE or dependency);
 - **T4** a compromised MCP client or host;
 - **T5** a network attacker;
-- **T6** a malicious ocean-node or policy server (chosen by the publisher of an
+- **T6** a malicious ocean-node or verifier (chosen by the publisher of an
   asset);
 - **T7** a cloud or host operator with root on the OpenBao host.
 
@@ -408,9 +424,9 @@ Actors:
 | 3 | Phishing for secrets through elicitation URLs | T1/T4 → A4 | The page requires a Keycloak login as the same `sub`, single-use 10-minute requests, purpose text generated by the server, strict CSP | A user typing a secret on a lookalike domain |
 | 4 | Gateway compromise signs anything | T3 → A1 | **The signer is a separate pod** with policy enforcement, mTLS and a NetworkPolicy; the gateway has no Bao signing access | The attacker can still make policy-compliant purchases up to the daily cap |
 | 5 | Signer token misuse | T2/T3 → A1 | Authorization by `azp`, wallet bound in signer config, mTLS, short token TTL | Theft of the client secret together with the mTLS key |
-| 6 | Arbitrary message signing (permits, the walt.id login) | T3 → A1/A2 | `sign-message` only for templates (walt.id challenge, nautilus DDO credential, 32-byte ocean-node auth hash, rate-limited); no typed data. Only the signer process holds the OpenBao `signRaw` permission, and it computes every digest itself after the policy check | A template-shaped message replayed within 5 minutes |
-| 7 | walt.id session abused to export the did:web key or the raw VCs | T3 → A2/A3 | Route-allowlist proxy **on the vendor side** in front of the hosted wallet; client-side `sign()` block; patch to consume each `Web3.kt` nonce once | A vendor-side misconfiguration of the proxy exposes the identity of every hosted organisation |
-| 7a | Vendor-hosted wallet compromised | vendor → A2/A3 | Tenant isolation per organisation address; vendor-side audit; Gaia-X credentials can be revoked and re-issued | The vendor can present the organisation's credentials; it cannot move funds |
+| 6 | Arbitrary message signing (permits, logins) | T3 → A1 | `sign-message` only for templates (nautilus DDO credential, 32-byte ocean-node auth hash, rate-limited); no typed data and no wallet login. Only the signer process holds the OpenBao `signRaw` permission, and it computes every digest itself after the policy check | A template-shaped message replayed within 5 minutes |
+| 7 | Access key abused to export the did:web key or the raw VCs | T3 → A2/A3/A3a | The wallet UI's API gateway and wallet-api2 give an access token only its account, the wallet list and the presentation routes; the key has only `present` and listed credentials, an IP allowlist and an expiry; tokens are DPoP-bound to a key in worker memory | A compromised gateway presents the key's credentials to a verifier of its choice until the key is revoked |
+| 7a | Wallet operator compromised | operator → A2/A3 | Organisation isolation in wallet-api2; per-key activity and audit; Gaia-X credentials can be revoked and re-issued | The operator can present the organisation's credentials; it cannot move funds |
 | 8 | Gaia-X credentials harvested by a rogue verifier | T6 → A2 | Allowlist of verifiers and nodes before presenting; audit; holder-bound credentials requested from issuers | Gaia-X `vc+jwt` cannot be holder-bound today |
 | 9 | Node operator decrypts share passwords | T6 → A4/A5 | Publish only to org-run nodes; share expiry and rotation; revoke deletes the share | Ciphertext on chain and in the DDO store (IPFS: public and permanent) stays; a node key leak exposes old passwords |
 | 9a | DDO store unreachable, altered or abused | T5/T6 → availability, A4 | Pre-mint `check()` and read-back with hash check before `setMetaData` (§3.8); separate read-only S3 key; upload credential output-guarded | An IPFS pin or bucket that is removed later makes assets fail to re-index |
@@ -465,7 +481,7 @@ Compensating controls:
 - KMS auto-unseal, or Shamir 3-of-5 with shares held offline by different people.
 - The root token revoked after setup.
 - Kubernetes auth for the signer, with a policy allowing only `sign` on its own key (`keys/<address>/sign`). Our plugin has no import or export API at all; generation, listing and deletion are explicitly denied.
-- Escrow `authorize` only to configured payees (`escrowPayees`, the providers of trusted compute nodes).
+- Escrow `authorize` only to configured payees (`escrowPayees`, the providers of trusted compute nodes), in a payment token, within caps on locked amount, lock time, lock count and (v2) expiry, and only with the escrow generation's own selector. With `ESCROW_ADDRESS` set, only that escrow can be funded and authorised; the others, and the contracts 2.10.0 escrows replaced in 3.2, allow only `withdraw` and revoking.
 - The key generated inside the plugin.
 - A dedicated, hardened host.
 - Audit devices.
@@ -492,7 +508,7 @@ history. Two findings need work outside this repository:
 | Finding | Why it cannot be closed here | Mitigation now | Fix |
 | --- | --- | --- | --- |
 | M5: the signer signs any 32-byte value as EIP-191 (`ocean-node-auth`) | ocean.js and nautilus pass only `keccak256(address+nonce+command)` to `signMessage`, so the signer cannot check the preimage | Rate limit (120/min) and audit. **The hot wallet must not be an owner or co-signer of any Safe or contract that accepts `eth_sign`-style signatures** | nautilus (deltaDAO) passes the structured node request to a signer hook, so the signer recomputes the hash with a command allowlist |
-| M4: raw VCs readable through the walt.id proxy (`GET …/credentials` returns `document`), and `usePresentationRequest` bodies are not checked by the proxy | Hosted walt.id: the proxy runs on the vendor side | The gateway lists only metadata and checks verifiers. Against a compromised gateway: none | Vendor-side proxy strips `document`/`parsedDocument` and enforces the verifier allowlist per tenant (small filtering service instead of plain nginx) |
+| M4 (closed by access keys): raw VCs were readable through the legacy walt.id session | – | An access token cannot read credential documents; it presents only | – |
 
 ## 5. Security gates
 
@@ -511,6 +527,6 @@ history. Two findings need work outside this repository:
 | a | Can ocean-node fetch a password-protected Nextcloud public share using a URL file with only an `Authorization` header? |
 | b | Does Keycloak 26.x with a pre-registered public client work with Claude Code as the MCP client? |
 | c | Can nautilus use a node JWT instead of signing every request? (`Nautilus.create` always builds its node client from the signer.) |
-| d | Does a Gaia-X `vc+jwt` present end to end through policy-server and the walt.id verifier? |
+| d | Does a Gaia-X `vc+jwt` present end to end through pontusx-node and verifier-api2 with an access key? nautilus 2.0.0-beta.4 verified a Gaia-X L1 asset with wallet-api2; the gateway path is not yet tested end to end. |
 | e | Does the secp256k1 plugin run on pinned OpenBao 2.6.x with KMS auto-unseal? **Partly answered:** `openbao-plugin-secp256k1` runs on OpenBao 2.6.4 (dev seal, compose); KMS auto-unseal not yet tested. |
 | f | Do the MCP SDK v2 Tasks extension and URL elicitation work inside NestJS 12? **Partly answered:** SDK 2.4 has no Tasks support (fallback: `get_job` polling); URL elicitation is supported (`UrlElicitationRequiredError`, `ElicitRequestURLParams`). |

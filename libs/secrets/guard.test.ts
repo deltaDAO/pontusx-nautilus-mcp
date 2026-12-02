@@ -63,6 +63,62 @@ describe('SecretRegistry / guardOutput', () => {
     assert.equal(registry.redact(ec).text, REDACTED)
   })
 
+  it('redacts wallet access keys, access tokens and DPoP authorisations', () => {
+    // Built at runtime and low in entropy, so secret scanners do not take them for real ones.
+    const key = `pxk_${'a2'.repeat(8)}_${'K'.repeat(49)}`
+    const token = `pxt_${'T'.repeat(43)}`
+    const { value } = guardOutput(
+      { error: `refused ${key}`, header: `Authorization: DPoP ${token}`, upper: key.toUpperCase(), id: 'ak_01J9ZQ4V8M' },
+      new SecretRegistry()
+    )
+    assert.deepEqual(value, {
+      error: `refused ${REDACTED}`,
+      header: `Authorization: DPoP ${REDACTED}`,
+      upper: REDACTED,
+      // The key id is not secret and stays readable.
+      id: 'ak_01J9ZQ4V8M'
+    })
+  })
+
+  it('redacts an access key right after a word character', () => {
+    const key = `pxk_${'a2'.repeat(8)}_${'K'.repeat(49)}`
+    const registry = new SecretRegistry()
+    assert.equal(registry.redact(`x${key}`).text, `x${REDACTED}`)
+    assert.equal(registry.redact(`_${key}`).text, `_${REDACTED}`)
+    assert.equal(registry.redact(`id=ak1${key.toUpperCase()}`).text, `id=ak1${REDACTED}`)
+  })
+
+  it('redacts base64 and base64url forms of an access key or token at any alignment', () => {
+    const key = `pxk_${'a2'.repeat(8)}_${'K'.repeat(49)}`
+    const token = `pxt_${'T'.repeat(43)}`
+    const registry = new SecretRegistry()
+    for (const secret of [key, token])
+      for (const prefix of ['', 'a', 'ab', 'abc', '{"k":"'])
+        for (const encoding of ['base64', 'base64url'] as const) {
+          const encoded = Buffer.from(`${prefix}${secret}"}`).toString(encoding)
+          const { text, count } = registry.redact(`blob ${encoded} end`)
+          assert.ok(count >= 1, `${encoding} ${prefix}`)
+          assert.ok(text.includes(REDACTED), `${encoding} ${prefix}`)
+          // What is left decodes to no part of the key beyond its first characters.
+          const rest = text.replace(`blob `, '').replace(' end', '').split(REDACTED).join('')
+          assert.ok(!Buffer.from(rest, encoding).toString('latin1').includes(secret.slice(4, 16)), `${encoding} ${prefix}`)
+        }
+  })
+
+  it('leaves ordinary base64 and prose about keys alone', () => {
+    const registry = new SecretRegistry()
+    const data = Buffer.from(Array.from({ length: 4096 }, (_, i) => (i * 7919) % 256)).toString('base64')
+    const text = `image ${data}; the pxk_ prefix marks an access key; pxt_short; ${Buffer.from('pxk_ is a prefix').toString('base64')}`
+    assert.deepEqual(registry.redact(text), { text, count: 0 })
+  })
+
+  it('keeps a permanent registration past the TTL, also when registered again with a TTL', () => {
+    const registry = new SecretRegistry(-1)
+    registry.register(CANARY, { permanent: true })
+    registry.register(CANARY)
+    assert.equal(registry.redact(`x ${CANARY} ${Buffer.from(CANARY).toString('base64')}`).count, 2)
+  })
+
   it('redacts values under credential-named keys', () => {
     const { value, redactions } = guardOutput({ client_secret: 'x', apiKey: 'y', nested: { Authorization: 'z' } }, new SecretRegistry())
     assert.equal(redactions, 3)

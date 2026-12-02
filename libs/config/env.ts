@@ -31,6 +31,12 @@ export const httpsUrl = (allowHttp: boolean) =>
     .transform((value) => value.replace(/\/+$/, ''))
 
 /**
+ * `_FILE` variables passed on as paths: the consumer reads the file itself (nautilus reads
+ * the access key file again after the key is refused, to pick up a rotated key).
+ */
+export const PATH_VARIABLES: ReadonlySet<string> = new Set(['PONTUSX_ACCESS_KEY_FILE'])
+
+/**
  * Reads `NAME`, or the file named by `NAME_FILE` when set. Kubernetes and compose secrets
  * are mounted as files, so a secret never has to appear in the environment of the pod.
  */
@@ -39,6 +45,10 @@ export function withFileSecrets(env: NodeJS.ProcessEnv): Record<string, string> 
   for (const [key, value] of Object.entries(env)) {
     // An empty variable counts as unset, so compose `${VAR:-}` lines can be left blank.
     if (value === undefined || value === '') continue
+    if (PATH_VARIABLES.has(key)) {
+      out[key] = value
+      continue
+    }
     if (key.endsWith('_FILE')) {
       const target = key.slice(0, -'_FILE'.length)
       if (!env[target]) out[target] = readFileSync(value, 'utf8').trim()

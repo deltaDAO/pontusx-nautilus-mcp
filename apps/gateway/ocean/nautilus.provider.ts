@@ -44,8 +44,8 @@ const LEVELS: Record<GatewayConfig['LOG_LEVEL'], LoggingLevel> = {
 }
 
 /**
- * The wallet's one nautilus instance, built once in two steps (the credential provider
- * needs a node client, which only an instance has), like `examples/identity.ts`.
+ * The wallet's one nautilus instance, built once. It presents credentials from the
+ * organisation's wallet-api2 with the organisation's access key (WaltIdService).
  */
 @Injectable()
 export class NautilusService implements NautilusProvider {
@@ -172,11 +172,15 @@ export class NautilusService implements NautilusProvider {
     // (no setDebug), and ocean.js's output is captured and redacted.
     Nautilus.configureLogging({ level, sink: this.sink, oceanjs: 'capture' })
     const logger = createLogger({ level, sink: this.sink })
-    const config = { chainId: c.CHAIN_ID, nodeUri: c.RPC_URL, oceanNodeUri: c.OCEAN_NODE_URL }
+    const config = {
+      chainId: c.CHAIN_ID,
+      nodeUri: c.RPC_URL,
+      oceanNodeUri: c.OCEAN_NODE_URL,
+      ...(c.ESCROW_ADDRESS ? { escrow: c.ESCROW_ADDRESS } : {})
+    }
     const allowInsecureTransport = c.ALLOW_INSECURE_HTTP
 
-    const bootstrap = await Nautilus.create(this.signer, { config, logger, allowInsecureTransport })
-    const credentials = this.waltid.credentialProvider(bootstrap.getNodeClient())
+    const credentials = this.waltid.credentialProvider()
     const verificationProvider = c.VERIFICATION_RPC_URL
       ? new JsonRpcProvider(c.VERIFICATION_RPC_URL, c.CHAIN_ID, { staticNetwork: true, cacheTimeout: -1 })
       : undefined

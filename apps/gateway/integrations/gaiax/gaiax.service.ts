@@ -1,8 +1,8 @@
-import { type AssetBuilder, CredentialListTypes } from '@deltadao/nautilus'
+import { type AssetBuilder, CredentialListTypes, type SsiPolicyV2Value } from '@deltadao/nautilus'
 import { Inject, Injectable } from '@nestjs/common'
 import { getAddress } from 'ethers'
 import {
-  type CredentialSummary,
+  type AccessKeyScope,
   GATEWAY_CONFIG,
   type GaiaXPresetInput,
   type GaiaXService,
@@ -10,18 +10,9 @@ import {
   WALTID,
   type WaltIdService
 } from '../../contracts.js'
-import { issuerTrusted, validityProblem } from '../waltid/credentials.js'
 
-/**
- * Types of the credential the Gaia-X Digital Clearing House (GXDCH) compliance service
- * issues: `gx:compliance` (Tagus) and `gx:LabelCredential` (Loire). Any other type whose
- * name contains "compliance" is accepted too.
- */
-const COMPLIANCE_TYPES = new Set(['gx:compliance', 'gx:LabelCredential', 'gx:ComplianceCredential'])
-const isComplianceType = (type: string) => COMPLIANCE_TYPES.has(type) || /compliance/i.test(type)
-
-/** VC policies of the preset. `allowed-issuer` takes arguments, so it goes on each credential. */
-const VC_POLICIES = ['signature', 'expired', 'not-before']
+/** VC policies of the preset, as the native SSI module names them. Issuer trust goes per query. */
+const VC_POLICIES = ['signature', 'expiration', 'not_before'] as const
 
 export interface ParticipantCheck {
   name: string
@@ -30,8 +21,38 @@ export interface ParticipantCheck {
 }
 
 /**
- * The Gaia-X gate for publishing, and a self-check of the organisation's own participant
- * credentials. Implemented from the nautilus identity guide and the Gaia-X specifications;
+ * A DCQL query id for a credential type: `[A-Za-z0-9_-]`, at most 64 characters, and never
+ * one of the ids the node reserves for its own Gaia-X queries (`gx_compliance`,
+ * `gx_legal_person`, `gx_service_offering`), which the `vc<index>_` prefix rules out.
+ */
+export function queryIdFor(type: string, index: number): string {
+  const name = type.replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'credential'
+  return `vc${index}_${name}`.slice(0, 64)
+}
+
+/**
+ * The `SSIpolicyV2` value of the preset: each `GAIAX_CREDENTIAL_TYPES` type as a
+ * `jwt_vc_json` DCQL query, each with the `allowed_issuer` policy listing
+ * `GAIAX_TRUSTED_ISSUERS`, and the VC policies `signature`, `expiration`, `not_before`.
+ * Without `consumerBinding`: Gaia-X credentials have a URL subject, not the consumer's did:pkh.
+ */
+export function gaiaxPolicy(types: readonly string[], issuers: readonly string[]): SsiPolicyV2Value {
+  const ids = types.map(queryIdFor)
+  return {
+    version: '2',
+    dcql: {
+      credentials: types.map((type, index) => ({ id: ids[index], format: 'jwt_vc_json', meta: { type_values: [[type]] } }))
+    },
+    vcPolicies: [...VC_POLICIES],
+    specificVcPolicies: Object.fromEntries(
+      ids.map((id) => [id, [{ policy: 'allowed_issuer' as const, allowed_issuer: [...issuers] }]])
+    )
+  }
+}
+
+/**
+ * The Gaia-X gate for publishing, and a self-check of what the organisation's access key
+ * can present. Implemented from the nautilus identity guide and the Gaia-X specifications;
  * no code from the enterprise market's Gaia-X utilities.
  */
 @Injectable()
@@ -42,27 +63,17 @@ export class GaiaXIntegration implements GaiaXService {
   ) {}
 
   /**
-   * Gates an asset on Gaia-X credentials, following the nautilus identity guide:
+   * Gates an asset on Gaia-X credentials for a node with the native SSI module
+   * (`SSIpolicyV2`, see `gaiaxPolicy`), and on an address allow list, which is required:
+   * without holder binding the credential is a bearer credential, and the credential type
+   * alone is not a reliable gate (identity guide, "Known limitation"). Never `'*'`.
    *
-   * - `request_credentials`: each `GAIAX_CREDENTIAL_TYPES` type as `jwt_vc_json`, with the
-   *   `allowed-issuer` policy listing `GAIAX_TRUSTED_ISSUERS` on the credential (the policy
-   *   server drops the arguments of asset-level VC policies);
-   * - VC policies `signature`, `expired`, `not-before`;
-   * - VP policies `signature` and `minimum-credentials`, and **no `holder-binding`**: Gaia-X
-   *   `vc+jwt` credentials have a URL subject, and holder-binding would refuse every holder;
-   * - the address allow list, required: without holder binding the credential is a bearer
-   *   credential, and the credential type alone is not a reliable gate (identity guide,
-   *   "Known limitation"). Never `'*'`.
+   * nautilus checks the value as the node will before anything is published and throws an
+   * `SsiPolicyValidationError` for one the node would refuse.
    */
   applyPreset(builder: unknown, input: GaiaXPresetInput): void {
     const asset = builder as AssetBuilder
-    if (
-      !asset ||
-      typeof asset.addRequestCredentials !== 'function' ||
-      typeof asset.addCredentialAddresses !== 'function' ||
-      typeof asset.setVcPolicies !== 'function' ||
-      typeof asset.setVpPolicies !== 'function'
-    )
+    if (!asset || typeof asset.addSsiPolicyV2 !== 'function' || typeof asset.addCredentialAddresses !== 'function')
       throw new Error('The Gaia-X preset needs a nautilus AssetBuilder.')
 
     const addresses = normaliseAddresses(input?.allowedAddresses)
@@ -74,44 +85,58 @@ export class GaiaXIntegration implements GaiaXService {
         'The Gaia-X preset needs trusted issuers (GAIAX_TRUSTED_ISSUERS): without issuer trust any self-issued credential of the type passes.'
       )
 
-    asset
-      .addCredentialAddresses(CredentialListTypes.ALLOW, addresses)
-      .addRequestCredentials(
-        CredentialListTypes.ALLOW,
-        types.map((type) => ({
-          type,
-          format: 'jwt_vc_json',
-          policies: [{ policy: 'allowed-issuer', args: [...issuers] }]
-        }))
-      )
-      .setVcPolicies(CredentialListTypes.ALLOW, [...VC_POLICIES])
-      .setVpPolicies(CredentialListTypes.ALLOW, [
-        { policy: 'signature' },
-        { policy: 'minimum-credentials', args: String(types.length) }
-      ])
+    asset.addCredentialAddresses(CredentialListTypes.ALLOW, addresses).addSsiPolicyV2(gaiaxPolicy(types, issuers))
   }
 
   /**
-   * Checks the organisation's own credentials in walt.id: each required type present,
-   * valid now and from a trusted issuer, and a compliance credential present and valid.
+   * Checks that the organisation's access key can present for a Gaia-X gate: it works, may
+   * present, has credentials in its scope, and may answer the unbound requests today's nodes
+   * send for `jwt_vc_json` sessions; and that issuer trust is configured.
    *
-   * TODO: the PoC does not call the GXDCH compliance service (or the registry for issuer
-   * trust anchors and revocation); it checks only what the wallet holds.
+   * The key reveals credential ids only, not their types, issuers or validity: those are
+   * shown on the wallet UI's Credentials page. The verifier checks them at every
+   * presentation (`expiration`, `not_before`, `allowed_issuer`).
    */
   async verifyOwnParticipant(): Promise<{ ok: boolean; checks: ParticipantCheck[] }> {
     const checks: ParticipantCheck[] = []
-    let credentials: CredentialSummary[]
+    let scope: AccessKeyScope
     try {
-      credentials = await this.waltid.listCredentials()
-      checks.push({ name: 'wallet', ok: true, detail: `${credentials.length} credential(s) in the walt.id wallet` })
+      scope = await this.waltid.keyScope()
+      checks.push({
+        name: 'access key',
+        ok: true,
+        detail: `${scope.keyId} (${scope.keyName}) of ${scope.organization}, wallet ${scope.walletId}, expires ${scope.expiresAt}`
+      })
     } catch (error) {
       checks.push({
-        name: 'wallet',
+        name: 'access key',
         ok: false,
-        detail: `walt.id could not be read: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`
+        detail: `the wallet could not be reached with the access key: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`
       })
       return { ok: false, checks }
     }
+
+    checks.push({
+      name: 'may present',
+      ok: scope.scopes.includes('present'),
+      detail: scope.scopes.includes('present')
+        ? 'the key has the present right'
+        : 'the key may not present credentials; an admin turns on "Present credentials" for it'
+    })
+    checks.push({
+      name: 'credentials in scope',
+      ok: scope.credentialIds.length > 0,
+      detail: scope.credentialIds.length
+        ? scope.credentialIds.join(', ').slice(0, 1000)
+        : 'none; an admin adds the Gaia-X credentials to the key (wallet UI: Access keys, the key, Scope)'
+    })
+    checks.push({
+      name: 'unbound requests',
+      ok: scope.unboundRequests,
+      detail: scope.unboundRequests
+        ? 'the key may answer requests not bound to a consumer address'
+        : "today's nodes send Gaia-X (jwt_vc_json) requests without a consumer binding, which the key may not answer; an admin turns on \"Answer requests that are not bound to a consumer address\""
+    })
 
     const issuers = this.config.GAIAX_TRUSTED_ISSUERS
     checks.push({
@@ -120,42 +145,7 @@ export class GaiaXIntegration implements GaiaXService {
       detail: issuers.length ? issuers.join(', ') : 'GAIAX_TRUSTED_ISSUERS is empty, so no issuer can be trusted'
     })
 
-    for (const type of this.config.GAIAX_CREDENTIAL_TYPES)
-      checks.push(this.typeCheck(`credential ${type}`, credentials.filter((c) => c.types.includes(type)), issuers))
-
-    checks.push(
-      this.typeCheck(
-        'compliance credential',
-        credentials.filter((c) => c.types.some(isComplianceType)),
-        issuers
-      )
-    )
-
     return { ok: checks.every((check) => check.ok), checks }
-  }
-
-  /** Passes when at least one candidate is valid now and from a trusted issuer. */
-  private typeCheck(name: string, candidates: CredentialSummary[], issuers: readonly string[]): ParticipantCheck {
-    if (!candidates.length) return { name, ok: false, detail: 'not in the wallet' }
-
-    const problems: string[] = []
-    for (const credential of candidates) {
-      const invalid = validityProblem(credential)
-      if (invalid) {
-        problems.push(`${credential.id}: ${invalid}`)
-        continue
-      }
-      if (!issuerTrusted(credential.issuer, issuers)) {
-        problems.push(`${credential.id}: issuer ${credential.issuer ?? 'unknown'} is not trusted`)
-        continue
-      }
-      return {
-        name,
-        ok: true,
-        detail: `${credential.id} from ${credential.issuer}${credential.validUntil ? `, valid until ${credential.validUntil}` : ''}`
-      }
-    }
-    return { name, ok: false, detail: problems.join('; ').slice(0, 1000) }
   }
 }
 
