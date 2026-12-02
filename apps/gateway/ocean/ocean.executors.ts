@@ -80,7 +80,7 @@ function applyParticipantPolicy(builder: AssetBuilder): void {
   builder.removeSsiPolicyV2().addSsiPolicyV2({
     version: '2', dcql: { credentials: [] }, vcPolicies: ['signature', 'expiration', 'not_before', 'revocation'],
     gaiax: { requireCompliance: true, minLabelLevel: 'SC' }
-  })
+  }).setCredentialMatchRules({ match_allow: 'all' })
 }
 
 @Injectable()
@@ -169,10 +169,7 @@ export class OceanExecutors {
         .addCredentialAddresses(CredentialListTypes.ALLOW, input.allowedAddresses)
       if (input.copyrightHolder) builder.setCopyrightHolder(input.copyrightHolder)
       if (input.participantCredentialUrl) builder.setProvidedBy(input.participantCredentialUrl)
-      if (input.verifiedAccess) {
-        applyParticipantPolicy(builder)
-        builder.setCredentialMatchRules({ match_allow: 'all' })
-      }
+      if (input.verifiedAccess) applyParticipantPolicy(builder)
       if (input.algorithm) builder.setAlgorithm(input.algorithm)
       if (input.tags.length) builder.addTags(input.tags)
       if (input.prepared.expectedSha256)
@@ -333,7 +330,6 @@ export class OceanExecutors {
       if (input.allowAllEthAddresses) {
         builder.removeCredentialAddresses(CredentialListTypes.ALLOW, allowedAddressesOf(getCredentials(asset)))
           .addCredentialAddresses(CredentialListTypes.ALLOW, ['*'])
-          .setCredentialMatchRules({ match_allow: 'all' })
       }
     }
     if (input.accessDuration) {
