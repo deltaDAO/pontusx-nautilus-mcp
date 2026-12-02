@@ -392,9 +392,10 @@ export interface WaltIdService {
 /**
  * The result of one participant check. `pass` and `fail` decide the report's `ok`; `warn` is
  * a finding that does not (an informational check, for example one on unverified wallet
- * metadata); `skipped` means not checked, with the reason in `detail`.
+ * metadata); `info` is an informational result that is no finding and no evidence either,
+ * never counted as `pass`; `skipped` means not checked, with the reason in `detail`.
  */
-export type CheckStatus = 'pass' | 'fail' | 'warn' | 'skipped'
+export type CheckStatus = 'pass' | 'fail' | 'warn' | 'info' | 'skipped'
 
 export interface ParticipantCheck {
   name: string
@@ -405,7 +406,7 @@ export interface ParticipantCheck {
 export interface ParticipantReport {
   /** No check failed: every check that was run and decides readiness passed. */
   ok: boolean
-  /** One line: counts per status, and the names of the failed, warned and skipped checks. */
+  /** One line: counts per status, and the names of the failed, warned, info and skipped checks. */
   summary: string
   checks: ParticipantCheck[]
 }

@@ -95,10 +95,11 @@ describe('Gaia-X participant self-check', () => {
       result.checks.map((check) => check.name),
       ['access key', 'may present', 'credentials in scope', 'unbound requests', 'trusted issuers configured', ISSUER_CHECK]
     )
-    assert.ok(result.checks.every((check) => check.status === 'pass'))
+    assert.ok(result.checks.slice(0, -1).every((check) => check.status === 'pass'))
+    assert.equal(result.checks.at(-1)!.status, 'info', 'a trusted stored issuer is no evidence, so never a pass')
     assert.match(result.checks.at(-1)!.detail, /stored issuer is trusted: cred-1 \(did:web:registry/)
     assert.match(result.checks.at(-1)!.detail, /not verified here: .*signature, type, validity/)
-    assert.equal(result.summary, '6 pass, 0 fail, 0 warn, 0 skipped')
+    assert.equal(result.summary, `5 pass, 0 fail, 0 warn, 1 info, 0 skipped. for information only: ${ISSUER_CHECK}`)
   })
 
   it('reads the list for the scope it checked', async () => {
@@ -124,7 +125,7 @@ describe('Gaia-X participant self-check', () => {
 
   it('never turns a failing setup into a pass with a trusted stored issuer', async () => {
     const result = await integration(async () => scope({ scopes: [], unboundRequests: false })).verifyOwnParticipant()
-    assert.equal(status(result, ISSUER_CHECK), 'pass')
+    assert.equal(status(result, ISSUER_CHECK), 'info')
     assert.equal(result.ok, false)
     assert.match(result.summary, /failed: may present; unbound requests/)
   })
@@ -138,6 +139,7 @@ describe('Gaia-X participant self-check', () => {
       ]
     })).verifyOwnParticipant()
     assert.equal(result.ok, true, JSON.stringify(result.checks))
+    assert.equal(result.checks.at(-1)!.status, 'info')
     assert.match(result.checks.at(-1)!.detail, /other issuers: cred-2/)
   })
 
@@ -194,5 +196,14 @@ describe('participantReport', () => {
   it('is ok when nothing failed, whatever was skipped or warned', () => {
     assert.equal(participantReport([{ name: 'a', status: 'skipped', detail: '' }, { name: 'b', status: 'warn', detail: '' }]).ok, true)
     assert.equal(participantReport([{ name: 'a', status: 'pass', detail: '' }, { name: 'b', status: 'fail', detail: '' }]).ok, false)
+  })
+
+  it('counts info apart from pass and names it', () => {
+    const report = participantReport([
+      { name: 'a', status: 'pass', detail: '' },
+      { name: 'b', status: 'info', detail: '' }
+    ])
+    assert.equal(report.ok, true)
+    assert.equal(report.summary, '1 pass, 0 fail, 0 warn, 1 info, 0 skipped. for information only: b')
   })
 })

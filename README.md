@@ -77,7 +77,7 @@ approve in the browser before anything is signed or paid.
 | `get_compute_status` | `ocean:read` | Status and result list of a compute job started by the organisation wallet. |
 | `nextcloud_browse` | `ocean:read` | Lists the Nextcloud publish folder (metadata only). |
 | `list_credentials` | `ocean:read` | What the organisation's wallet access key may present: the credentials in its scope (issuer, format and store with "Read credential list", else their ids), the wallet it acts from, its rights and expiry. |
-| `verify_gaiax_participant` | `ocean:read` | Checks that the access key can present for Gaia-X gated assets and returns `ok` (no check failed), a summary and checks with status pass, fail, warn or skipped. With "Read credential list" an informational check compares the issuers the wallet stored with `GAIAX_TRUSTED_ISSUERS`; it can warn but never decides `ok`. |
+| `verify_gaiax_participant` | `ocean:read` | Checks that the access key can present for Gaia-X gated assets and returns `ok` (no check failed), a summary and checks with status pass, fail, warn, info or skipped. With "Read credential list" an informational check compares the issuers the wallet stored with `GAIAX_TRUSTED_ISSUERS`: warn when none is trusted, info (never pass) when one is; it never decides `ok`. |
 | `request_secret` | `ocean:publish` | Asks the user to enter a secret on a gateway page; returns a `secretRef`. |
 | `list_secrets` | `ocean:publish` | The user's secret references with status and allowed origins (never values). |
 | `publish_asset` | `ocean:publish` | **confirm.** Publishes a Nextcloud file or URL as an asset with an access or compute service, free or fixed price. |

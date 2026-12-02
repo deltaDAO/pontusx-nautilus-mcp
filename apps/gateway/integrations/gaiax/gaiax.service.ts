@@ -30,16 +30,18 @@ const NOT_VERIFIED =
 const passOrFail = (ok: boolean): CheckStatus => (ok ? 'pass' : 'fail')
 
 /**
- * The report of a list of checks: `ok` when none failed (`warn` and `skipped` do not decide
- * it), and a one-line summary that names every check that did not pass.
+ * The report of a list of checks: `ok` when none failed (`warn`, `info` and `skipped` do not
+ * decide it), and a one-line summary that counts each status and names every check that did
+ * not pass.
  */
 export function participantReport(checks: ParticipantCheck[]): ParticipantReport {
   const named = (status: CheckStatus) => checks.filter((check) => check.status === status).map((check) => check.name)
   const failed = named('fail')
-  const counts = (['pass', 'fail', 'warn', 'skipped'] as const).map((status) => `${named(status).length} ${status}`).join(', ')
+  const counts = (['pass', 'fail', 'warn', 'info', 'skipped'] as const).map((status) => `${named(status).length} ${status}`).join(', ')
   const notes = [
     ...(failed.length ? [`failed: ${failed.join('; ')}`] : []),
     ...(named('warn').length ? [`warnings: ${named('warn').join('; ')}`] : []),
+    ...(named('info').length ? [`for information only: ${named('info').join('; ')}`] : []),
     ...(named('skipped').length ? [`not checked: ${named('skipped').join('; ')}`] : [])
   ]
   return { ok: failed.length === 0, summary: [counts, ...notes].join('. '), checks }
@@ -184,8 +186,8 @@ export class GaiaXIntegration implements GaiaXService {
   /**
    * Informational: whether the issuer the wallet stored for at least one of the key's
    * credentials is in GAIAX_TRUSTED_ISSUERS, from the credential list when the key may read
-   * it ("Read credential list"). `warn` when none is, `pass` (no evidence) when one is,
-   * `skipped` when the list cannot be read. Never `fail`: the stored issuer is metadata the
+   * it ("Read credential list"). `warn` when none is, `info` (no evidence, never a pass)
+   * when one is, `skipped` when the list cannot be read. Never `fail`: the stored issuer is metadata the
    * wallet kept at import, not a verified claim.
    */
   private async issuerCheck(scope: AccessKeyScope, issuers: readonly string[]): Promise<ParticipantCheck> {
@@ -212,7 +214,7 @@ export class GaiaXIntegration implements GaiaXService {
     }
     return {
       name,
-      status: 'pass',
+      status: 'info',
       detail:
         [`stored issuer is trusted: ${named(trusted)}`, ...(others.length ? [`other issuers: ${named(others)}`] : [])]
           .join('; ')
