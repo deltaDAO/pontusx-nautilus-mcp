@@ -323,7 +323,7 @@ async function doctor(): Promise<boolean> {
     try {
       for (const [name, token] of [
         ['Nextcloud', NEXTCLOUD],
-        ['walt.id', WALTID]
+        ['wallet (access key)', WALTID]
       ] as const) {
         await run(name, async () => {
           const service = context.get<NextcloudService | WaltIdService>(token, { strict: false })

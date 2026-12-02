@@ -72,15 +72,6 @@ nautilus-mcp.io/network-role: {{ . }}
 {{- end -}}
 {{- end -}}
 
-{{- define "nautilus-mcp.proxyImage" -}}
-{{- $i := .Values.waltidProxy.image -}}
-{{- if $i.digest -}}
-{{- printf "%s:%s@%s" $i.repository $i.tag $i.digest -}}
-{{- else -}}
-{{- printf "%s:%s" $i.repository $i.tag -}}
-{{- end -}}
-{{- end -}}
-
 {{/* ---------- addresses ---------- */}}
 
 {{- define "nautilus-mcp.openbaoFullname" -}}
@@ -103,10 +94,6 @@ nautilus-mcp.io/network-role: {{ . }}
 
 {{- define "nautilus-mcp.signerHost" -}}
 {{- printf "%s-signer.%s.svc" (include "nautilus-mcp.fullname" .) .Release.Namespace -}}
-{{- end -}}
-
-{{- define "nautilus-mcp.proxyHost" -}}
-{{- printf "%s-waltid-proxy.%s.svc" (include "nautilus-mcp.fullname" .) .Release.Namespace -}}
 {{- end -}}
 
 {{/* ---------- TLS secret names ---------- */}}
@@ -199,7 +186,7 @@ Usage: include "nautilus-mcp.configEnv" (list $map1 $map2 ...) - later maps win.
 {{- range $env, $ref := . -}}{{- if and $ref $ref.name -}}true{{- end -}}{{- end -}}
 {{- end -}}
 
-{{/* Gateway config with chart-computed defaults (signer URL, proxy URL, OpenBao). */}}
+{{/* Gateway config with chart-computed defaults (signer URL, OpenBao). */}}
 {{- define "nautilus-mcp.gatewayComputed" -}}
 {{- $c := dict -}}
 {{- if .Values.tls.enabled -}}
@@ -210,9 +197,6 @@ Usage: include "nautilus-mcp.configEnv" (list $map1 $map2 ...) - later maps win.
 {{- $_ := set $c "NODE_EXTRA_CA_CERTS" "/var/run/nautilus/tls/signer-client/ca.crt" -}}
 {{- else -}}
 {{- $_ := set $c "SIGNER_URL" (printf "http://%s:%v" (include "nautilus-mcp.signerHost" .) .Values.signer.service.port) -}}
-{{- end -}}
-{{- if .Values.waltidProxy.enabled -}}
-{{- $_ := set $c "WALTID_URL" (printf "%s://%s:%v" (ternary "https" "http" .Values.tls.enabled) (include "nautilus-mcp.proxyHost" .) .Values.waltidProxy.port) -}}
 {{- end -}}
 {{- $bao := include "nautilus-mcp.baoAddr" . -}}
 {{- if $bao -}}{{- $_ := set $c "BAO_ADDR" $bao -}}{{- end -}}
@@ -448,9 +432,6 @@ seccompProfile:
 {{- if or (not .Values.tls.signer.existingSecret) (not .Values.tls.gatewayClient.existingSecret) -}}
 {{- fail "without cert-manager, set tls.signer.existingSecret and tls.gatewayClient.existingSecret" -}}
 {{- end -}}
-{{- if and .Values.waltidProxy.enabled (not .Values.tls.waltidProxy.existingSecret) -}}
-{{- fail "without cert-manager, set tls.waltidProxy.existingSecret" -}}
-{{- end -}}
 {{- if and .Values.openbao.enabled (not .Values.tls.openbao.existingSecret) -}}
 {{- fail "without cert-manager, set tls.openbao.existingSecret (and the subchart TLS paths)" -}}
 {{- end -}}
@@ -458,8 +439,11 @@ seccompProfile:
 {{- if and (not .Values.openbao.enabled) (not .Values.existingOpenBao.address) (eq (toString (default "openbao" .Values.signer.config.KEY_BACKEND)) "openbao") -}}
 {{- fail "set existingOpenBao.address or openbao.enabled=true (the signer keeps its key in OpenBao)" -}}
 {{- end -}}
-{{- if and .Values.waltidProxy.enabled (not .Values.waltidProxy.upstream.url) -}}
-{{- fail "waltidProxy.upstream.url is required when waltidProxy.enabled" -}}
+{{- if not .Values.gateway.config.PONTUSX_WALLET_URL -}}
+{{- fail "gateway.config.PONTUSX_WALLET_URL is required (https URL of the organisation's wallet UI)" -}}
+{{- end -}}
+{{- if not (dig "PONTUSX_ACCESS_KEY" "name" "" .Values.gateway.secrets) -}}
+{{- fail "gateway.secrets.PONTUSX_ACCESS_KEY is required (Secret with the organisation's wallet access key)" -}}
 {{- end -}}
 {{- if and .Values.migrations.enabled (not .Values.postgresql.cnpg.enabled) (not .Values.migrations.databaseUrlSecret.name) -}}
 {{- fail "migrations.databaseUrlSecret is required (the schema owner's connection URL)" -}}

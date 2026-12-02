@@ -13,11 +13,12 @@ export class GaiaXTools implements OnModuleInit {
   onModuleInit(): void {
     this.tools.register({
       name: 'verify_gaiax_participant',
-      title: 'Check the Gaia-X participant credentials',
+      title: 'Check the Gaia-X participant setup',
       description:
-        "Checks the organisation's own Gaia-X participant credentials in its wallet: required types present, not " +
-        'expired, from a trusted issuer, and a compliance credential present. Returns named pass/fail checks. Does ' +
-        'not contact the Gaia-X clearing house.',
+        "Checks that the organisation's wallet access key can present for Gaia-X gated assets: the key works, may " +
+        'present, has credentials in its scope and may answer the unbound requests nodes send for Gaia-X sessions, and ' +
+        'that trusted issuers are configured. Returns named pass/fail checks. Credential types, issuers and validity ' +
+        "are checked by the node's verifier at each presentation. Does not contact the Gaia-X clearing house.",
       role: 'ocean:read',
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
       input: z.object({}),

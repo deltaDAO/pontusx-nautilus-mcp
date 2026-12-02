@@ -12,6 +12,11 @@ blockExoticSubdeps: true
 # Dependency lifecycle scripts do not run unless allowed below; an unreviewed build script fails the install.
 strictDepBuilds: true
 allowBuilds: {}
+# Reviewed exceptions to minimumReleaseAge. Each entry is pinned to one version and states why.
+minimumReleaseAgeExclude:
+  # First-party: published by deltaDAO/nautilus's release workflow with SLSA provenance. Its
+  # access-key client is what this gateway moves to. Reviewed 2026-12-02; drop after 2026-12-05.
+  - "@deltadao/nautilus@2.0.0-beta.4"
 # Reviewed exceptions to trustPolicy. Each entry is pinned to one version and states why.
 trustPolicyExclude:
   # Type definitions only (no runtime code), required by @types/node@22; published by the

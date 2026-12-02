@@ -5,8 +5,9 @@
  * It redacts two kinds of things:
  *   - exact values this process resolved or created (secret values, share passwords,
  *     tokens), registered with `SecretRegistry.register`;
- *   - things that look like credentials whatever their origin: JWT/JWS, `Bearer`/`Basic`
- *     values, credentials in URLs, signature and token query parameters, PEM private keys.
+ *   - things that look like credentials whatever their origin: JWT/JWS, wallet access keys
+ *     and tokens (`pxk_`, `pxt_`), `Bearer`/`DPoP`/`Basic` values, credentials in URLs,
+ *     signature and token query parameters, PEM private keys.
  *
  * Shapes are deliberately broad: a false positive costs a redacted string in a tool
  * result, a false negative leaks a secret to a model.
@@ -19,11 +20,13 @@ const PATTERNS: Array<[RegExp, string | ((...m: string[]) => string)]> = [
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, REDACTED],
   // JWT / JWS / JWE compact serialisations (base64url segments starting with a JSON header)
   [/\beyJ[A-Za-z0-9_-]{4,}(?:\.[A-Za-z0-9_-]*){2,4}/g, REDACTED],
-  // Authorization header values. `Bearer` in any case. `Basic` and `Token` only as
+  // Wallet access keys and access tokens (wallet UI access keys), in any letter case
+  [/\bpx[kt]_[A-Za-z0-9_-]{8,}/gi, REDACTED],
+  // Authorization header values. `Bearer` and `DPoP` in any case. `Basic` and `Token` only as
   // capitalised schemes with a credential-shaped value (12+ characters with a digit or
   // symbol, not a 0x address or hash): prose such as "payment token 0x1B08…" or "Basic
   // authentication" must survive, or tool results and asset descriptions break.
-  [/\b(Bearer)\s+[A-Za-z0-9._~+/=-]{8,}/gi, (_m, scheme) => `${scheme} ${REDACTED}`],
+  [/\b(Bearer|DPoP)\s+[A-Za-z0-9._~+/=-]{8,}/gi, (_m, scheme) => `${scheme} ${REDACTED}`],
   [
     /\b(Basic|Token)\s+(?!0x[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?\b)(?=[A-Za-z]*[0-9._~+/=-])[A-Za-z0-9._~+/=-]{12,}/g,
     (_m, scheme) => `${scheme} ${REDACTED}`

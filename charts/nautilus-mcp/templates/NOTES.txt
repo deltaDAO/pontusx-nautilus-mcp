@@ -5,7 +5,7 @@ MCP endpoint:  {{ default "<gateway.config.PUBLIC_URL is not set>" .Values.gatew
 Gateway:       {{ $fullname }}-gateway ({{ if .Values.gateway.autoscaling.enabled }}HPA {{ .Values.gateway.autoscaling.minReplicas }}-{{ .Values.gateway.autoscaling.maxReplicas }}{{ else }}{{ .Values.gateway.replicaCount }} replicas{{ end }})
 Signer:        {{ $fullname }}-signer (1 replica, Recreate, ClusterIP only, mTLS {{ ternary "on" "OFF" .Values.tls.enabled }})
 OpenBao:       {{ default "<not configured>" (include "nautilus-mcp.baoAddr" .) }}{{ if .Values.openbao.enabled }} (bundled){{ end }}
-walt.id proxy: {{ ternary (printf "%s-waltid-proxy -> %s" $fullname .Values.waltidProxy.upstream.url) "disabled" .Values.waltidProxy.enabled }}
+Wallet:        {{ .Values.gateway.config.PONTUSX_WALLET_URL }} (access key, wallet-api2 via /api/gateway)
 NetworkPolicy: {{ ternary "enabled (default deny)" "DISABLED" .Values.networkPolicy.enabled }}
 
 Next steps:
@@ -27,8 +27,8 @@ WARNING: signer.config.WALLET_ADDRESS is empty; the signer will not start until 
 {{- end }}
 {{- if not .Values.networkPolicy.enabled }}
 
-WARNING: NetworkPolicies are disabled. Any pod can then connect to the signer, OpenBao and
-walt.id; only mTLS (signer) and the OpenBao policies (signing paths) still protect them.
+WARNING: NetworkPolicies are disabled. Any pod can then connect to the signer and OpenBao;
+only mTLS (signer) and the OpenBao policies (signing paths) still protect them.
 {{- end }}
 {{- if not .Values.image.digest }}
 

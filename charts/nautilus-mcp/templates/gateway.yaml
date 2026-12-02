@@ -175,7 +175,7 @@ spec:
 {{- end }}
 {{- if .Values.gateway.ingress.enabled }}
 ---
-# The only Ingress of the chart. The signer, the walt.id proxy and OpenBao have none.
+# The only Ingress of the chart. The signer and OpenBao have none.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

@@ -53,8 +53,8 @@ needs **human confirmation**, and is **audited** under the user's name. Reads ru
 | `list_compute_envs` | read | Compute environments of a node (for compute-to-data). |
 | `get_compute_status` | read | Status of a compute job. |
 | `nextcloud_browse` | read | List files in the publish folder (and its subfolders). |
-| `list_credentials` | read | The organisation's verifiable credentials: type, issuer, validity (never the JWT). |
-| `verify_gaiax_participant` | read | Check a Gaia-X participant / credential status. |
+| `list_credentials` | read | What the organisation's wallet access key may present: credential ids, wallet, rights, expiry (never a credential). |
+| `verify_gaiax_participant` | read | Check that the organisation can present for Gaia-X gated assets. |
 | `publish_asset` | write | Publish a Nextcloud file or a URL (with `secretRef` headers) as an asset. |
 | `edit_asset` | write | Change metadata of an asset the organisation published. |
 | `set_price` | write | Set or change the price of a service. |
@@ -104,10 +104,12 @@ role is needed instead of trying alternatives.
 
 ### Gaia-X
 
-- `list_credentials` shows what the organisation holds (type, issuer, expiry).
-- `verify_gaiax_participant` checks another participant.
+- `list_credentials` shows which credentials the organisation's access key may present. An
+  organisation admin manages the credentials and the key's scope on the wallet UI.
+- `verify_gaiax_participant` checks the organisation's own setup: the key works, may present,
+  has credentials in scope and may answer Gaia-X requests. Report failed checks to an admin.
 - Credentials are presented automatically only to allowlisted verifiers for allowlisted
-  nodes; otherwise the user is asked. Never try to obtain or forward the credential itself.
+  nodes; anything else is refused. Never try to obtain or forward the credential itself.
 
 ### Change or revoke
 

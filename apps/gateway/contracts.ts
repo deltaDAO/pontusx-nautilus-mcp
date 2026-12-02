@@ -11,7 +11,7 @@
  *   ocean/         OceanModule: NAUTILUS, Ocean tools and job executors
  *   integrations/  NextcloudModule (NEXTCLOUD), WaltIdModule (WALTID), GaiaXModule (GAIAX)
  */
-import type { CredentialProvider, Nautilus, OceanNodeClient } from '@deltadao/nautilus'
+import type { CredentialProvider, Nautilus } from '@deltadao/nautilus'
 import type { z } from 'zod'
 import type { GatewayConfig } from '../../libs/config/index.js'
 import type { DbHandle } from '../../libs/db/index.js'
@@ -278,7 +278,7 @@ export interface WalletSigner {
 }
 
 export interface NautilusProvider {
-  /** The wallet's nautilus instance (signer = SignerClient, credentials = WaltIdService). */
+  /** The wallet's nautilus instance (signer = SignerClient, credentials = WaltIdService: wallet-api2 with the access key). */
   get(onBehalfOf?: { sub: string; username: string; requestId: string }): Promise<Nautilus>
   walletAddress(): Promise<string>
 }
@@ -326,29 +326,38 @@ export interface NextcloudService {
   health(): Promise<{ ok: boolean; detail: string }>
 }
 
-// walt.id / Gaia-X --------------------------------------------------------------------------
+// walt.id wallet-api2 / Gaia-X ---------------------------------------------------------------
 
-export interface CredentialSummary {
-  id: string
-  types: string[]
-  issuer?: string
-  validFrom?: string
-  validUntil?: string
-  /** Never the JWT or the credential document. */
-}
-
-export interface PresentationRecord {
+/**
+ * What the organisation's access key may do, as wallet-api2 reports it (`GET auth/account`).
+ * Ids and flags only: the gateway never holds a credential document or a token here.
+ */
+export interface AccessKeyScope {
+  keyId: string
+  keyName: string
+  organization: string
+  /** The wallet the key acts from, and that wallet's address (the organisation wallet's). */
+  walletId: string
+  address: string
+  scopes: string[]
+  expiresAt: string
+  /** Credentials the key may present. Their documents stay in the wallet. */
   credentialIds: string[]
-  verifier: string
-  nodeUrl: string
+  /** The wallet presents as the organisation's did:web. */
+  presentAsOrg: boolean
+  ddoSigning: boolean
+  /** The key may answer requests without a consumer binding (today's Gaia-X `jwt_vc_json` sessions). */
+  unboundRequests: boolean
 }
 
 export interface WaltIdService {
-  /** Credential provider for nautilus, enforcing the verifier/node allowlist and auditing presentations. */
-  credentialProvider(node: OceanNodeClient): CredentialProvider
-  listCredentials(): Promise<CredentialSummary[]>
-  /** Admin page only. */
-  importCredential(jwt: string, associatedDid: string, admin: Principal): Promise<CredentialSummary>
+  /**
+   * Credential provider for nautilus: presents from wallet-api2 with the organisation's
+   * access key, enforces TRUSTED_NODES and TRUSTED_VERIFIERS and audits every presentation.
+   */
+  credentialProvider(): CredentialProvider
+  /** What the access key may do. */
+  keyScope(): Promise<AccessKeyScope>
   health(): Promise<{ ok: boolean; detail: string }>
 }
 
@@ -360,6 +369,6 @@ export interface GaiaXPresetInput {
 export interface GaiaXService {
   /** Applies the Gaia-X gate (types, trusted issuers, signature policy, allow list) to an AssetBuilder. */
   applyPreset(builder: unknown, input: GaiaXPresetInput): void
-  /** Checks the organisation's own Gaia-X credentials (expiry, issuer, compliance). */
+  /** Checks that the organisation's access key can present Gaia-X credentials. */
   verifyOwnParticipant(): Promise<{ ok: boolean; checks: Array<{ name: string; ok: boolean; detail: string }> }>
 }

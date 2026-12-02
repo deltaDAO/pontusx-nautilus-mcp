@@ -2,20 +2,20 @@
  * Message templates the wallet may sign with EIP-191 (`personal_sign`). Anything else is
  * refused, so the signer cannot be used as a general-purpose signing oracle.
  *
- *   - `waltid-login`: the walt.id web3 challenge, a JWS whose payload is exactly
- *     `{ nonce: 0x<32 bytes>, exp }` with `exp` at most 10 minutes ahead.
  *   - `ddo-credential`: nautilus's DDO credential signing input `<header>.<payload>` with
  *     header `{ alg: 'ETH-EIP191', typ: 'JWT' }` and the wallet as issuer.
  *   - `ocean-node-auth`: a 32-byte message (ocean.js and nautilus sign
  *     `keccak256(address + nonce + command)` as bytes for ocean-node requests). Its content
  *     cannot be checked, so it is rate-limited by the signer instead.
+ *
+ * The gateway no longer signs walt.id web3 login challenges: it reaches the organisation's
+ * wallet with an access key, so a challenge (a three-part JWS) is refused like anything else.
  */
-export type MessageKind = 'waltid-login' | 'ddo-credential' | 'ocean-node-auth'
+export type MessageKind = 'ddo-credential' | 'ocean-node-auth'
 
 export type MessageDecision = { allowed: true; kind: MessageKind } | { allowed: false; reason: string }
 
 const B64URL = /^[A-Za-z0-9_-]+$/
-const MAX_CHALLENGE_AHEAD_S = 600
 
 function decodeJson(segment: string): Record<string, unknown> | undefined {
   if (!B64URL.test(segment)) return undefined
@@ -57,11 +57,7 @@ function isDdoCredential(payload: Record<string, unknown>): boolean {
   )
 }
 
-export function evaluateMessage(
-  input: { message?: string; rawMessage?: string },
-  wallet: string,
-  nowSeconds = Math.floor(Date.now() / 1000)
-): MessageDecision {
+export function evaluateMessage(input: { message?: string; rawMessage?: string }, wallet: string): MessageDecision {
   if (input.rawMessage !== undefined) {
     if (/^0x[0-9a-fA-F]{64}$/.test(input.rawMessage)) return { allowed: true, kind: 'ocean-node-auth' }
     return { allowed: false, reason: 'raw messages must be exactly 32 bytes' }
@@ -70,25 +66,6 @@ export function evaluateMessage(
   const message = input.message
   if (typeof message !== 'string' || message.length === 0) return { allowed: false, reason: 'empty message' }
   const parts = message.split('.')
-
-  if (parts.length === 3) {
-    const header = decodeJson(parts[0])
-    const payload = decodeJson(parts[1])
-    if (header && payload && B64URL.test(parts[2])) {
-      const keys = Object.keys(payload).sort().join(',')
-      const exp = payload.exp
-      if (
-        keys === 'exp,nonce' &&
-        typeof payload.nonce === 'string' &&
-        /^0x[0-9a-f]{64}$/i.test(payload.nonce) &&
-        typeof exp === 'number' &&
-        exp > nowSeconds &&
-        exp <= nowSeconds + MAX_CHALLENGE_AHEAD_S
-      )
-        return { allowed: true, kind: 'waltid-login' }
-    }
-    return { allowed: false, reason: 'not a walt.id login challenge' }
-  }
 
   if (parts.length === 2) {
     const header = decodeJson(parts[0])

@@ -26,6 +26,7 @@ write rpc_url "$RPC_URL"
 write signer_local_private_key "$SIGNER_LOCAL_PRIVATE_KEY"
 write nextcloud_admin_password "$NEXTCLOUD_ADMIN_PASSWORD"
 write nextcloud_app_password "$NEXTCLOUD_APP_PASSWORD"
+write pontusx_access_key "$PONTUSX_ACCESS_KEY"
 # DDO store: always written (empty when unused) so the bind mounts exist.
 write ipfs_upload_authorization "${IPFS_UPLOAD_AUTHORIZATION:-}"
 write s3_write_secret_access_key "${S3_WRITE_SECRET_ACCESS_KEY:-}"

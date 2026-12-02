@@ -28,7 +28,7 @@ gateway:
     REMOTE_STORE: ipfs
     IPFS_UPLOAD_URL: https://ipfs.example.com/api/v0/add
     NEXTCLOUD_URL: https://cloud.example.com
-    WALTID_WALLET_ID: 00000000-0000-0000-0000-000000000000
+    PONTUSX_WALLET_URL: https://wallet.example.org
   secrets:
     KEYCLOAK_GATEWAY_CLIENT_SECRET: { name: nautilus-mcp-keycloak, key: gateway-client-secret }
     KEYCLOAK_SIGNER_CLIENT_SECRET: { name: nautilus-mcp-keycloak, key: signer-caller-secret }
@@ -39,6 +39,7 @@ gateway:
     AUDIT_READER_DATABASE_URL: { name: nautilus-mcp-db, key: audit-reader-url }
     NEXTCLOUD_APP_PASSWORD: { name: nautilus-mcp-nextcloud, key: app-password }
     RPC_URL: { name: nautilus-mcp-rpc, key: url }
+    PONTUSX_ACCESS_KEY: { name: nautilus-mcp-wallet, key: access-key }
   ingress:
     enabled: true
     className: nginx
@@ -55,11 +56,6 @@ signer:
   secrets:
     RPC_URL: { name: nautilus-mcp-rpc, key: url }
 
-waltidProxy:
-  enabled: true
-  upstream:
-    url: http://wallet-api.waltid.svc:7001
-
 postgresql:
   cnpg:
     enabled: true
@@ -69,10 +65,6 @@ postgresql:
       audit_reader: { passwordSecret: nautilus-mcp-pg-audit-reader }
 
 networkPolicy:
-  waltid:
-    namespaceSelector:
-      matchLabels: { kubernetes.io/metadata.name: waltid }
-    port: 7001
   openbao:
     # The API server address(es) for Kubernetes auth TokenReview (kubectl get endpoints kubernetes).
     kubeApiServer:

@@ -91,28 +91,6 @@ spec:
     {{- toYaml $issuer | nindent 4 }}
 ---
 {{- end }}
-{{- if and .Values.waltidProxy.enabled (not .Values.tls.waltidProxy.existingSecret) }}
-# walt.id proxy server certificate.
-apiVersion: cert-manager.io/v1
-kind: Certificate
-metadata:
-  name: {{ $fullname }}-waltid-proxy
-  labels:
-    {{- include "nautilus-mcp.componentLabels" (list . "waltid-proxy") | nindent 4 }}
-spec:
-  secretName: {{ include "nautilus-mcp.tlsSecret" (list . "waltidProxy") }}
-  duration: {{ $cm.duration }}
-  renewBefore: {{ $cm.renewBefore }}
-  privateKey: { algorithm: ECDSA, size: 256, rotationPolicy: Always }
-  usages: [server auth, digital signature, key encipherment]
-  dnsNames:
-    - {{ $fullname }}-waltid-proxy
-    - {{ $fullname }}-waltid-proxy.{{ .Release.Namespace }}
-    - {{ include "nautilus-mcp.proxyHost" . }}
-  issuerRef:
-    {{- toYaml $issuer | nindent 4 }}
----
-{{- end }}
 {{- if and .Values.openbao.enabled (not .Values.tls.openbao.existingSecret) }}
 {{- $bao := include "nautilus-mcp.openbaoFullname" . }}
 # Bundled OpenBao listener certificate (API and Raft cluster traffic).

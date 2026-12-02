@@ -190,8 +190,11 @@ describe('spend state', () => {
 
 describe('escrow payees', () => {
   const node = ADDR.dispenser
-  const authorize = (payee: string) =>
-    calldata(policy, 'escrow', 'authorize', [ADDR.ocean, payee, 100n, 3600n, 1n])
+  const V1 = 'authorize(address,address,uint256,uint256,uint256)'
+  const V2 = 'authorize(address,address,uint256,uint256,uint256,uint256)'
+  const authorize = (payee: string) => calldata(policy, 'escrow', V2, [ADDR.ocean, payee, 100n, 3600n, 1n, 0n])
+  const run = (config: ReturnType<typeof testPolicy>, data: string) =>
+    evaluateTransaction(config, { to: ADDR.escrow, data, maxGasCost: gas }, fakeChain, emptySpendState())
 
   it('refuses authorize when no payee is configured', async () => {
     assertDenied(await evaluate({ to: ADDR.escrow, data: authorize(node) }), /not in escrowPayees/)
@@ -199,10 +202,32 @@ describe('escrow payees', () => {
 
   it('allows a configured payee and refuses any other', async () => {
     const withPayee = testPolicy({ escrowPayees: [node] })
-    const run = (payee: string) =>
-      evaluateTransaction(withPayee, { to: ADDR.escrow, data: authorize(payee), maxGasCost: gas }, fakeChain, emptySpendState())
-    assert.equal((await run(node)).allowed, true)
-    assertDenied(await run(ADDR.stranger), /not in escrowPayees/)
+    assert.equal((await run(withPayee, authorize(node))).allowed, true)
+    assertDenied(await run(withPayee, authorize(ADDR.stranger)), /not in escrowPayees/)
+  })
+
+  it('checks the payee of an Escrow v1 authorize (contracts 2.x, Pontus-X)', async () => {
+    const withPayee = testPolicy({ escrowPayees: [node] })
+    const v1 = (payee: string) => calldata(withPayee, 'escrow', V1, [ADDR.ocean, payee, 100n, 3600n, 1n])
+    assert.notEqual(v1(node).slice(0, 10), authorize(node).slice(0, 10))
+    const allowed = await run(withPayee, v1(node))
+    assert.equal(allowed.allowed, true)
+    if (allowed.allowed) assert.equal(allowed.fn, 'authorize')
+    assertDenied(await run(withPayee, v1(ADDR.stranger)), /not in escrowPayees/)
+  })
+
+  it('checks every payee of authorizeMultiple, v1 and v2', async () => {
+    const withPayee = testPolicy({ escrowPayees: [node] })
+    const multiple = (version: 1 | 2, payees: string[]) => {
+      const args: unknown[] = [payees.map(() => ADDR.ocean), payees, payees.map(() => 1n), payees.map(() => 60n), payees.map(() => 1n)]
+      if (version === 2) args.push(payees.map(() => 0n))
+      const types = Array(version === 2 ? 6 : 5).fill(0).map((_, i) => (i < 2 ? 'address[]' : 'uint256[]'))
+      return calldata(withPayee, 'escrow', `authorizeMultiple(${types.join(',')})`, args)
+    }
+    for (const version of [1, 2] as const) {
+      assert.equal((await run(withPayee, multiple(version, [node]))).allowed, true)
+      assertDenied(await run(withPayee, multiple(version, [node, ADDR.stranger])), /not in escrowPayees/)
+    }
   })
 })
 
@@ -211,5 +236,11 @@ describe('OP Sepolia defaults', () => {
     const config = loadPolicy(11155420)
     assert.ok(config.paymentTokens.includes('0xD35141583f374d401fee1BFdDc35910E1D33a588'))
     compilePolicy(config)
+  })
+
+  it('knows the redeployed Escrow v2 contracts that ocean.js 10 uses', () => {
+    const config = loadPolicy(11155420)
+    assert.ok(config.escrows.includes('0x8bA04715B1b210f710426b21A29887EEd4EA6751'), 'Escrow v2')
+    assert.ok(config.escrows.includes('0x1706DF1f2d93558D1d77bEd49ccdB8B88fAfC306'), 'EnterpriseEscrow v2')
   })
 })

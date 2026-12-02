@@ -9,6 +9,7 @@ gateway:
     PUBLIC_URL: https://mcp.example.com
     OCEAN_NODE_URL: https://node.example.com
     NEXTCLOUD_URL: https://cloud.example.com
+    PONTUSX_WALLET_URL: https://wallet.example.org
   secrets:
     KEYCLOAK_GATEWAY_CLIENT_SECRET: { name: kc, key: gw }
     KEYCLOAK_SIGNER_CLIENT_SECRET: { name: kc, key: signer }
@@ -17,6 +18,7 @@ gateway:
     AUDIT_DATABASE_URL: { name: db, key: audit }
     NEXTCLOUD_APP_PASSWORD: { name: nc, key: pw }
     RPC_URL: { name: rpc, key: url }
+    PONTUSX_ACCESS_KEY: { name: wallet, key: access-key }
   ingress:
     enabled: true
 signer:
@@ -29,10 +31,6 @@ existingOpenBao:
   caSecret: { name: openbao-ca, key: ca.crt }
   networkPeer:
     namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: security } }
-waltidProxy:
-  enabled: true
-  upstream:
-    url: http://wallet-api.waltid.svc:7001
 migrations:
   databaseUrlSecret: { name: db, key: owner }
 keycloakSetup:

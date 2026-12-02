@@ -14,6 +14,11 @@ import { FunctionFragment, getAddress, Interface, type InterfaceAbi, type JsonFr
  *     cannot be listed in advance.
  *
  * Function selectors come from the official Ocean contract ABIs, by function name.
+ *
+ * Escrows come in two generations: v2 (`@oceanprotocol/contracts` 3.2, ocean.js 10's ABI,
+ * the escrows its address book names), whose `authorize` takes an expiry, and v1 (contracts
+ * 2.x, still deployed on Pontus-X). nautilus calls each with its own ABI, so both
+ * `authorize` signatures are allowed and decoded by selector.
  */
 
 export type ContractKind = 'factory' | 'nft' | 'datatoken' | 'fixedRate' | 'dispenser' | 'escrow' | 'paymentToken'
@@ -85,8 +90,19 @@ const ARTIFACTS: Record<ContractKind, string[]> = {
   paymentToken: ['interfaces/IERC20Template.sol/IERC20Template.json']
 }
 
+const address = (name: string) => ({ name, type: 'address' })
+const uint = (name: string) => ({ name, type: 'uint256' })
+const array = (fragment: { name: string; type: string }) => ({ ...fragment, type: `${fragment.type}[]` })
+const V1_AUTHORIZE = [address('token'), address('payee'), uint('maxLockedAmount'), uint('maxLockSeconds'), uint('maxLockCounts')]
+
+/** Escrow v1's `authorize` and `authorizeMultiple` (contracts 2.x), which contracts 3.2 no longer ships. */
+export const ESCROW_V1_ABI = [
+  { type: 'function', name: 'authorize', stateMutability: 'nonpayable', inputs: V1_AUTHORIZE, outputs: [] },
+  { type: 'function', name: 'authorizeMultiple', stateMutability: 'nonpayable', inputs: V1_AUTHORIZE.map(array), outputs: [] }
+]
+
 function loadInterface(kind: ContractKind): Interface {
-  const abi: unknown[] = []
+  const abi: unknown[] = kind === 'escrow' ? [...ESCROW_V1_ABI] : []
   for (const artifact of ARTIFACTS[kind]) {
     const json = require(`@oceanprotocol/contracts/artifacts/contracts/${artifact}`) as { abi: unknown[] }
     abi.push(...json.abi)
@@ -261,7 +277,8 @@ export async function evaluateTransaction(
   if (kind === 'escrow' && (fn === 'authorize' || fn === 'authorizeMultiple')) {
     let payees: string[]
     try {
-      const decoded = policy.interfaces.escrow.decodeFunctionData(fn, data)
+      // By selector: v1 and v2 share the name, and the payee is the second argument of both.
+      const decoded = policy.interfaces.escrow.decodeFunctionData(selector, data)
       const raw = decoded[1] as string | string[]
       payees = (Array.isArray(raw) ? raw : [raw]).map((payee) => getAddress(payee))
     } catch {

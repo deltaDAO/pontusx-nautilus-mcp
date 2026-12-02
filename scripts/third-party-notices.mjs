@@ -123,13 +123,12 @@ lines.push('| Component | License | How it is shipped |', '| --- | --- | --- |')
 lines.push('| Node.js runtime and Debian packages of `gcr.io/distroless/nodejs22-debian13` | MIT (Node.js); various (Debian packages, incl. LGPL glibc) | Unmodified base image of the container; notices are in the image under `/usr/share/doc` |')
 lines.push('| OpenBao (`quay.io/openbao/openbao`, optional subchart `openbao` from openbao-helm) | MPL-2.0 | Unmodified upstream image and chart |')
 lines.push('| openbao-plugin-secp256k1 (our maintained fork of github.com/pelipas/vault-plugin-secp256k1, itself based on Kaleido\'s vault-plugin-secrets-ethsign) | Apache-2.0 (Go dependencies: MIT, BSD, ISC, Apache-2.0, MPL-2.0 unmodified; see the plugin\'s THIRD_PARTY_NOTICES.md) | Built from a reviewed commit; LICENSE and NOTICE are copied into the plugin image (`/plugin/`) |')
-lines.push('| nginx (`nginxinc/nginx-unprivileged`, walt.id proxy) | BSD-2-Clause | Unmodified upstream image |')
 lines.push('')
 lines.push(
   'Not shipped, used over the network only: Keycloak (Apache-2.0), Nextcloud (AGPL-3.0),',
-  'walt.id wallet-api (Apache-2.0), ocean-node (Apache-2.0), policy-server (GPL-3.0 with the',
-  'OEC restriction / commercial). The compose development stack pulls some of them as',
-  'unmodified upstream images for local testing only.',
+  'walt.id wallet-api2 and the pontusx wallet UI (reached through its API gateway),',
+  'ocean-node / pontusx-node (Apache-2.0). The compose development stack pulls some of them',
+  'as unmodified upstream images for local testing only.',
   ''
 )
 

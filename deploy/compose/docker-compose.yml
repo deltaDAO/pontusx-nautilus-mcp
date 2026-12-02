@@ -10,13 +10,13 @@
 #   openbao (dev mode, in memory) + plugin (one-shot copy, sha256-checked) + openbao-setup (one-shot)
 #   keycloak (dev, realm "nautilus" with one test user per role)
 #   nextcloud (dev; group folders are a manual step, see README)
-#   wallet-api (walt.id, OE build) behind waltid-proxy (the route allowlist). In production
-#     both are hosted by the vendor; here they stand in for the hosted wallet.
 #   signer (KEY_BACKEND=local by default; openbao optional), gateway
-# ocean-node and policy-server: an external testnet node via OCEAN_NODE_URL (see .env).
+# External: a pontusx-node (ocean-node with the native SSI module) via OCEAN_NODE_URL, and
+# the organisation's wallet UI via PONTUSX_WALLET_URL, reached with an access key the
+# organisation's admin issued there (PONTUSX_ACCESS_KEY in .env, mounted as a file).
 #
-# Networks mirror the Kubernetes NetworkPolicies where compose can: the gateway is not on
-# the walt.id network (only the proxy is), and OpenBao and Postgres are on internal networks.
+# Networks mirror the Kubernetes NetworkPolicies where compose can: OpenBao and Postgres are
+# on internal networks.
 # Every image is pinned by digest. Secrets reach the apps as files (*_FILE).
 
 name: nautilus-mcp
@@ -179,41 +179,6 @@ services:
     ports:
       - 127.0.0.1:8081:80
 
-  # ---------------------------------------------------------------------- walt.id
-  waltid-init:
-    image: node:22.23.4-bookworm-slim@sha256:4b150b48b4116e2a22f2c39cc27025fbf4f153e2078fd3b14d159fdb5c7279da
-    command: [node, /init/init.mjs, /init/config, /config]
-    volumes:
-      - ./waltid:/init:ro
-      - waltid-config:/config
-    network_mode: none
-    restart: "no"
-
-  wallet-api:
-    # The OE fork's build (routes checked for the proxy allowlist).
-    image: waltid/wallet-api:gaiax-0.1.1-OE@sha256:5be530c50b76c78b1cf7141f6bae6a1953c7ac98b27b7e755b86733831f5c694
-    volumes:
-      - waltid-config:/waltid-wallet-api/config:ro
-      - waltid-data:/waltid-wallet-api/data
-    depends_on:
-      waltid-init: { condition: service_completed_successfully }
-    # Only on the walt.id network: the gateway cannot reach it, only the proxy can.
-    networks: [waltid]
-
-  waltid-proxy:
-    image: nginxinc/nginx-unprivileged:1.31.7-alpine3.24@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
-    command: [nginx, -g, daemon off;]
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    tmpfs: [/tmp]
-    volumes:
-      - ./waltid/proxy-nginx.conf:/etc/nginx/nginx.conf:ro
-      - ../../charts/nautilus-mcp/files/waltid-proxy/allowlist.conf:/etc/nginx/waltid/allowlist.conf:ro
-      - ./waltid/proxy-upstream.conf:/etc/nginx/waltid/upstream.conf:ro
-    depends_on: [wallet-api]
-    networks: [waltid, waltid-proxy]
-
   # ------------------------------------------------------------------ nautilus-mcp
   signer:
     image: nautilus-mcp:dev
@@ -289,9 +254,9 @@ services:
       S3_READ_ACCESS_KEY_ID: ${S3_READ_ACCESS_KEY_ID:-}
       S3_READ_SECRET_ACCESS_KEY_FILE: /run/secrets/s3_read_secret_access_key
       SIGNER_URL: http://signer:3001
-      WALTID_URL: ${WALTID_URL:-http://waltid-proxy:8080}
-      WALTID_DID: ${WALTID_DID:-}
-      WALTID_WALLET_ID: ${WALTID_WALLET_ID:-}
+      PONTUSX_WALLET_URL: ${PONTUSX_WALLET_URL:?set PONTUSX_WALLET_URL in .env}
+      PONTUSX_ACCESS_KEY_FILE: /run/secrets/pontusx_access_key
+      PONTUSX_ORGANIZATION: ${PONTUSX_ORGANIZATION:-}
       TRUSTED_VERIFIERS: ${TRUSTED_VERIFIERS:-}
       GAIAX_TRUSTED_ISSUERS: ${GAIAX_TRUSTED_ISSUERS:-}
       NEXTCLOUD_URL: http://nextcloud
@@ -318,15 +283,14 @@ services:
       - ./secrets/db_audit_reader_url:/run/secrets/db_audit_reader_url:ro
       - ./secrets/rpc_url:/run/secrets/rpc_url:ro
       - ./secrets/nextcloud_app_password:/run/secrets/nextcloud_app_password:ro
+      - ./secrets/pontusx_access_key:/run/secrets/pontusx_access_key:ro
       - bao-gateway-token:/run/bao:ro
     depends_on:
       db-roles: { condition: service_completed_successfully }
       openbao-setup: { condition: service_completed_successfully }
       signer: { condition: service_started }
-      waltid-proxy: { condition: service_started }
       keycloak: { condition: service_started }
-    # Not on the `waltid` network: walt.id only through waltid-proxy.
-    networks: [public, db, bao, waltid-proxy]
+    networks: [public, db, bao]
     ports:
       - 127.0.0.1:3000:3000
 
@@ -347,9 +311,6 @@ networks:
     internal: true
   bao:
     internal: true
-  waltid: {}
-  waltid-proxy:
-    internal: true
 
 volumes:
   postgres-data: {}
@@ -357,8 +318,6 @@ volumes:
   bao-gateway-token: {}
   bao-signer-token: {}
   nextcloud-data: {}
-  waltid-config: {}
-  waltid-data: {}
 
 # Secrets come from .env (development values only) and are mounted as files under
 # /run/secrets/. Production uses Kubernetes Secrets (Helm chart).

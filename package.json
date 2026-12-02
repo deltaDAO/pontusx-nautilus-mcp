@@ -19,7 +19,7 @@
     "db:check": "drizzle-kit check"
   },
   "dependencies": {
-    "@deltadao/nautilus": "2.0.0-beta.3",
+    "@deltadao/nautilus": "2.0.0-beta.4",
     "@modelcontextprotocol/express": "2.0.2",
     "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/server": "2.4.0",
@@ -28,9 +28,9 @@
     "@nestjs/core": "12.2.0",
     "@nestjs/platform-express": "12.2.0",
     "@nestjs/terminus": "12.1.0",
-    "@oceanprotocol/contracts": "2.10.0",
-    "@oceanprotocol/ddo-js": "1.0.0",
-    "@oceanprotocol/lib": "9.2.2",
+    "@oceanprotocol/contracts": "3.2.0",
+    "@oceanprotocol/ddo-js": "1.1.0",
+    "@oceanprotocol/lib": "10.1.0",
     "drizzle-orm": "1.0.0-rc.5",
     "ethers": "6.17.0",
     "jose": "6.2.13",

@@ -45,6 +45,8 @@ gateway:
     VERIFICATION_RPC_URL: ""
     OCEAN_NODE_URL: ""
     # Comma separated; defaults to OCEAN_NODE_URL. Only org-run nodes (they can decrypt).
+    # Nodes must be pontusx-node (ocean-node with the SSI module); policy-server nodes are
+    # not supported.
     TRUSTED_NODES: ""
     # DDO store: every publish stores the signed, node-encrypted DDO envelope here and the
     # ocean-node fetches it from here to index the asset (the node must reach it).
@@ -69,15 +71,14 @@ gateway:
     S3_FORCE_PATH_STYLE: "false"
     # Defaults to the in-cluster signer Service (https, mTLS).
     SIGNER_URL: ""
-    # The walt.id wallet that holds the organisation's Gaia-X credentials. Default model:
-    # hosted by the vendor, e.g. https://wallet.example-vendor.com (the vendor runs the
-    # route-allowlist proxy in front of it). The gateway logs in with the organisation
-    # wallet's web3 signature (through the signer). Restrict the gateway's egress to the
-    # vendor's addresses with networkPolicy.externalEgress.cidrs.
-    # Self-hosted alternative: enable waltidProxy; then this defaults to the proxy Service.
-    WALTID_URL: ""
-    WALTID_WALLET_ID: ""
-    WALTID_DID: ""
+    # Required. The organisation's wallet UI (https), e.g. https://wallet.example.org. The
+    # gateway reaches its walt.id wallet-api2 through ${PONTUSX_WALLET_URL}/api/gateway with
+    # the access key (secrets.PONTUSX_ACCESS_KEY); that gateway restricts the routes.
+    # Internet https egress, covered by networkPolicy.externalEgress (restrict with its
+    # cidrs if wanted). Ask the org admin to IP-restrict the key to the cluster's egress IPs.
+    PONTUSX_WALLET_URL: ""
+    # Optional: the organisation the access key must belong to.
+    PONTUSX_ORGANIZATION: ""
     TRUSTED_VERIFIERS: ""
     GAIAX_TRUSTED_ISSUERS: ""
     GAIAX_CREDENTIAL_TYPES: gx:LegalPerson
@@ -93,6 +94,10 @@ gateway:
     BAO_ROLE: nautilus-mcp-gateway
     BAO_KV_MOUNT: nautilus-secrets
     PAYMENT_TOKEN: ""
+    # The escrow paid compute funds, only when the node quotes one other than ocean.js 10's
+    # default for the chain (e.g. a pontusx-node still on Escrow v1 on OP Sepolia). Add it to
+    # the signer policy's `escrows` too.
+    ESCROW_ADDRESS: ""
     MAX_PER_ORDER: "0"
     MAX_PER_USER_DAY: "0"
     MAX_PER_WALLET_DAY: "0"
@@ -101,7 +106,8 @@ gateway:
 
   # ENV_NAME: { name: <existing Secret>, key: <key in it> }. Mounted read-only under
   # /var/run/nautilus/secrets/ and passed as ENV_NAME_FILE. Entries with an empty name are
-  # skipped. Works with plain Secrets, External Secrets and Sealed Secrets.
+  # skipped. Works with plain Secrets, External Secrets and Sealed Secrets. The volume is
+  # not mounted with subPath, so an updated Secret reaches the files without a restart.
   secrets:
     KEYCLOAK_GATEWAY_CLIENT_SECRET: { name: "", key: "" }
     KEYCLOAK_SIGNER_CLIENT_SECRET: { name: "", key: "" }
@@ -121,6 +127,12 @@ gateway:
     S3_READ_SECRET_ACCESS_KEY: { name: "", key: "" }
     RPC_URL: { name: "", key: "" }
     VERIFICATION_RPC_URL: { name: "", key: "" }
+    # Required. The access key (pxk_...) an org admin issued on the wallet UI's Access keys
+    # page. It acts from the wallet of the signer's address; rights: "Present credentials",
+    # the credentials assets ask for, and "Answer requests that are not bound to a consumer
+    # address" (today's Gaia-X sessions). Rotate by updating the Secret; the gateway re-reads
+    # the file when the wallet refuses the key.
+    PONTUSX_ACCESS_KEY: { name: "", key: "" }
 
   # Extra plain env entries (name/value or valueFrom). Do not put secrets here.
   extraEnv: []
@@ -254,8 +266,8 @@ existingOpenBao:
     port: 8200
 
 # ---------------------------------------------------------------------------------------
-# TLS between the components: gateway -> signer (mTLS), gateway -> walt.id proxy, and
-# signer/gateway -> bundled OpenBao.
+# TLS between the components: gateway -> signer (mTLS) and signer/gateway -> bundled
+# OpenBao.
 tls:
   enabled: true
   certManager:
@@ -274,45 +286,10 @@ tls:
     existingSecret: ""
   gatewayClient:
     existingSecret: ""
-  waltidProxy:
-    existingSecret: ""
   openbao:
     existingSecret: ""
     # Must match openbao.server.extraVolumes / config below (subchart values are literal).
     secretName: nautilus-mcp-openbao-tls
-
-# ---------------------------------------------------------------------------------------
-# walt.id route-allowlist proxy, for a SELF-HOSTED walt.id only. With the vendor-hosted
-# wallet (the default) the vendor runs this proxy (same image and allowlist,
-# files/waltid-proxy/allowlist.conf) in front of its walt.id; leave it disabled here.
-# When enabled, the gateway talks to walt.id only through it; the NetworkPolicies give
-# only the proxy a path to walt.id.
-waltidProxy:
-  enabled: false
-  image:
-    repository: nginxinc/nginx-unprivileged
-    tag: 1.31.7-alpine3.24
-    digest: sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
-    pullPolicy: IfNotPresent
-  replicaCount: 1
-  port: 8443
-  upstream:
-    # The walt.id wallet-api, e.g. http://wallet-api.waltid.svc:7001
-    url: ""
-    # Secret with a CA bundle for an https upstream (key ca.crt). Empty: system CAs.
-    caSecret: { name: "", key: ca.crt }
-  # Require a client certificate from the gateway. The gateway does not present one to
-  # walt.id yet, so this is off by default; the NetworkPolicy restricts the callers.
-  verifyClient: false
-  # Request body limit (credential import carries a VC JWT).
-  clientMaxBodySize: 1m
-  resources:
-    requests: { cpu: 20m, memory: 32Mi, ephemeral-storage: 16Mi }
-    limits: { cpu: 200m, memory: 128Mi, ephemeral-storage: 64Mi }
-  podAnnotations: {}
-  nodeSelector: {}
-  tolerations: []
-  affinity: {}
 
 # ---------------------------------------------------------------------------------------
 networkPolicy:
@@ -328,11 +305,10 @@ networkPolicy:
       matchLabels: { kubernetes.io/metadata.name: ingress-nginx }
     podSelector: {}
   # Internet egress of the gateway (Keycloak, Nextcloud, ocean-node, RPC, the DDO store
-  # (IPFS upload/gateway or S3), GXDCH, verifiers). A DDO store or Nextcloud on a private
-  # range or in-cluster needs an entry in extraGatewayEgress. In-cluster and private ranges are excluded, so in-cluster services
-  # (OpenBao, walt.id, the signer, Postgres) are reachable only through the explicit rules.
-  # If walt.id is hosted outside the cluster, add its address to `except` so the gateway
-  # can reach it only through the proxy.
+  # (IPFS upload/gateway or S3), the wallet UI (PONTUSX_WALLET_URL), GXDCH, verifiers). A
+  # DDO store, Nextcloud or wallet UI on a private range or in-cluster needs an entry in
+  # extraGatewayEgress. In-cluster and private ranges are excluded, so in-cluster services
+  # (OpenBao, the signer, Postgres) are reachable only through the explicit rules.
   externalEgress:
     enabled: true
     cidrs: [0.0.0.0/0]
@@ -353,12 +329,6 @@ networkPolicy:
     namespaceSelector: {}
     podSelector: {}
     ports: [443]
-  # Where the walt.id proxy forwards to.
-  waltid:
-    cidrs: []
-    namespaceSelector: {}
-    podSelector: {}
-    port: 7001
   # Bundled OpenBao: who may call it besides the signer and gateway (e.g. an operator
   # namespace for the key ceremony), and the API server for TokenReview / KMS endpoints.
   openbao:

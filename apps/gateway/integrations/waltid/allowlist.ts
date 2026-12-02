@@ -1,12 +1,26 @@
 import { CredentialPresentationError } from '@deltadao/nautilus'
-import { decodeJwtPayload } from './credentials.js'
 
 /**
- * Where the wallet may send the organisation's credentials. nautilus checks the scheme of
- * an openid4vp request but not its host (threat model row 8), so the gateway does: every
- * URL the wallet would fetch from or post to must be on `TRUSTED_VERIFIERS`, and the node
- * that opened the session must be on `TRUSTED_NODES`.
+ * Where the wallet may send the organisation's credentials. nautilus checks an OpenID4VP
+ * request against the verifier host the node announces, but that host comes from the node,
+ * and a node that announces none is not checked at all (threat model row 8). So the gateway
+ * checks too: every URL the wallet would fetch from or post to must be on
+ * `TRUSTED_VERIFIERS`, and the node that opened the session must be on `TRUSTED_NODES`.
  */
+
+type Json = Record<string, unknown>
+
+/** The payload of a compact JWS/JWT, without verifying it. `undefined` if it is not one. */
+export function decodeJwtPayload(token: string): Json | undefined {
+  const parts = token.trim().split('~')[0].split('.')
+  if (parts.length !== 3 || !parts.every((part) => /^[A-Za-z0-9_-]*$/.test(part))) return undefined
+  try {
+    const payload: unknown = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'))
+    return payload && typeof payload === 'object' && !Array.isArray(payload) ? (payload as Json) : undefined
+  } catch {
+    return undefined
+  }
+}
 
 /** URL-valued openid4vp parameters: fetched by the wallet, or the target of the VP. */
 const URI_PARAMS = ['request_uri', 'response_uri', 'presentation_definition_uri', 'redirect_uri'] as const
@@ -39,7 +53,11 @@ export function hostTrusted(url: URL, trusted: readonly string[]): boolean {
   return trusted.map(normaliseHostEntry).some((entry) => entry === host || entry === hostname)
 }
 
-function checkUrl(label: string, value: string, trusted: readonly string[], allowInsecure: boolean): URL {
+/**
+ * Checks one URL the wallet would fetch from or post to (`https://`, no credentials, host on
+ * `TRUSTED_VERIFIERS`). Throws a `request-invalid` `CredentialPresentationError`.
+ */
+export function checkUrl(label: string, value: string, trusted: readonly string[], allowInsecure: boolean): URL {
   let url: URL
   try {
     url = new URL(value)
@@ -84,8 +102,7 @@ export interface TrustedRequest {
 }
 
 /**
- * Checks an openid4vp request (as the policy server sends it, or as the wallet resolved it)
- * against `TRUSTED_VERIFIERS`. Throws a `request-invalid` `CredentialPresentationError`.
+ * Checks an openid4vp request (as the node's verifier sends it) against `TRUSTED_VERIFIERS`. Throws a `request-invalid` `CredentialPresentationError`.
  *
  * `requireDestination`: the request must name where the presentation goes (it does once
  * the wallet resolved it); before resolving, a `request_uri` alone is enough.
@@ -132,6 +149,18 @@ export function assertTrustedRequest(
   const verifier = destination ?? checked.request_uri ?? checked.presentation_definition_uri
   if (!verifier) deny('The presentation request names no verifier URL that could be checked.')
   return { verifier: verifier.host }
+}
+
+/** Whether a bare verifier host (`host` or `host:port`, as a node announces it) is trusted. */
+export function verifierHostTrusted(host: string, trusted: readonly string[]): boolean {
+  const value = host.trim()
+  // A host name or IPv4 address with an optional port: nothing a URL could smuggle a path or user into.
+  if (!/^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(value)) return false
+  try {
+    return hostTrusted(new URL(`https://${value}`), trusted)
+  } catch {
+    return false
+  }
 }
 
 /** A node URI in comparable form: origin plus path, without trailing slashes. */

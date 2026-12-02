@@ -170,8 +170,8 @@ importers:
   .:
     dependencies:
       '@deltadao/nautilus':
-        specifier: 2.0.0-beta.3
-        version: 2.0.0-beta.3(@oceanprotocol/lib@9.2.2(@oasisprotocol/sapphire-paratime@2.3.0)(supports-color@10.2.2)(typescript@5.9.3))(debug@4.4.3(supports-color@10.2.2))(ethers@6.17.0)(supports-color@10.2.2)
+        specifier: 2.0.0-beta.4
+        version: 2.0.0-beta.4(@oceanprotocol/lib@10.1.0(@oasisprotocol/sapphire-paratime@2.3.0)(supports-color@10.2.2)(typescript@5.9.3))(debug@4.4.3(supports-color@10.2.2))(ethers@6.17.0)(supports-color@10.2.2)
       '@modelcontextprotocol/express':
         specifier: 2.0.2
         version: 2.0.2(@modelcontextprotocol/server@2.4.0)(express@5.3.0(supports-color@10.2.2))
@@ -197,14 +197,14 @@ importers:
         specifier: 12.1.0
         version: 12.1.0(@nestjs/common@12.2.0(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@10.2.2))(@nestjs/core@12.2.0)(reflect-metadata@0.2.2)(rxjs@7.8.2)
       '@oceanprotocol/contracts':
-        specifier: 2.10.0
-        version: 2.10.0
+        specifier: 3.2.0
+        version: 3.2.0
       '@oceanprotocol/ddo-js':
-        specifier: 1.0.0
-        version: 1.0.0(supports-color@10.2.2)
+        specifier: 1.1.0
+        version: 1.1.0(supports-color@10.2.2)
       '@oceanprotocol/lib':
-        specifier: 9.2.2
-        version: 9.2.2(@oasisprotocol/sapphire-paratime@2.3.0)(supports-color@10.2.2)(typescript@5.9.3)
+        specifier: 10.1.0
+        version: 10.1.0(@oasisprotocol/sapphire-paratime@2.3.0)(supports-color@10.2.2)(typescript@5.9.3)
       drizzle-orm:
         specifier: 1.0.0-rc.5
         version: 1.0.0-rc.5(@types/pg@8.23.1)(pg@8.23.1)(zod@4.6.7)
@@ -271,18 +271,20 @@ packages:
 
   '@chainsafe/libp2p-noise@17.0.0':
     resolution: {integrity: sha512-vwrmY2Y+L1xYhIDiEpl61KHxwrLCZoXzTpwhyk34u+3+6zCAZPL3GxH3i2cs+u5IYNoyLptORdH17RKFXy7upA==}
+    deprecated: Replaced by @libp2p/noise
 
   '@chainsafe/libp2p-yamux@8.0.1':
     resolution: {integrity: sha512-pJsqmUg1cZRJZn/luAtQaq0uLcVfExo51Rg7iRtAEceNYtsKUi/exfegnvTBzTnF1CGmTzVEV3MCLsRhqiNyoA==}
+    deprecated: Replaced by @libp2p/yamux
 
   '@chainsafe/netmask@2.0.0':
     resolution: {integrity: sha512-I3Z+6SWUoaljh3TBzCnCxjlUyN8tA+NAk5L6m9IxvCf1BENQTePzPMis97CoN/iMW1St3WN+AWCCRp+TTBRiDg==}
 
-  '@deltadao/nautilus@2.0.0-beta.3':
-    resolution: {integrity: sha512-+3hyKboUKhJpr+vXVT65dWlj6f8FS6tz4heYIr4bOWHDmJpbTU0K//7Xqwc7ByfmmR+bZXtle4kVCKYYtxrNug==}
+  '@deltadao/nautilus@2.0.0-beta.4':
+    resolution: {integrity: sha512-52TEbamGtKSj9vY3F56uoUX1lLgmjmfW4A1GxrG9uhKoaFVNgiOezeydO+R3Zf8NPwwKtqJvXnCAwQg36f5i7Q==}
     engines: {node: '>=22'}
     peerDependencies:
-      '@oceanprotocol/lib': ^9.2.1
+      '@oceanprotocol/lib': ^10.1.0
       ethers: ^6.17.0
 
   '@digitalbazaar/http-client@4.4.0':
@@ -541,14 +543,15 @@ packages:
   '@oasisprotocol/sapphire-paratime@2.3.0':
     resolution: {integrity: sha512-TooQ+eGxz8kQJ4PavqkXxvjbRJw8V4TB/Nu5ptaMyclFFr+tCWXEpx01gpoRsUEEc9IRcEm4IfnBUqFnBcbt7w==}
 
-  '@oceanprotocol/contracts@2.10.0':
-    resolution: {integrity: sha512-01xvOjM9bYFTyr1ZtZM3nlyD8ptjv6rHjRR4UBbfpfUx+VcPnvGKgeJrO89KMY7Gp2uvdA4IHIg1fA2e6eOVVw==}
+  '@oceanprotocol/contracts@3.2.0':
+    resolution: {integrity: sha512-Ahg8XSKKcxqWLLVHF6eTCgMKnIx8gc0VZrCVyRY3D7ehEpKvdnwt9j2pbEEFsEU+8AcssFtLRkNXJdQWkDfO/A==}
 
-  '@oceanprotocol/ddo-js@1.0.0':
-    resolution: {integrity: sha512-FSw3rDimhf/aHARzQVN7Ve4xGkgK4cRRr8AJtc3XRH0Knc7WK8ga+TJkx9LvS1KjH7hVePSD9Q7400oJQe0Iqg==}
+  '@oceanprotocol/ddo-js@1.1.0':
+    resolution: {integrity: sha512-9/CYpaD0qzA/smmK63nMDnnd3XYNGGreb8y7uUwiC6ODqEKyvhEdMnSj2Rya4oNpyiJQ9cJhOsNGSEmYDhynKw==}
+    engines: {node: '>=22'}
 
-  '@oceanprotocol/lib@9.2.2':
-    resolution: {integrity: sha512-UHuC8visDD/rYbGtQf/xDJSOgUQbDUxDc1AxMQxybfq5cUNG40M1aZtnxkIKNSy6x2ZTxms5xo2Xmuj9KyVbhQ==}
+  '@oceanprotocol/lib@10.1.0':
+    resolution: {integrity: sha512-cZue8rqPFgPeC1yuht1A1j5nL9M9C/GQVtHYMk4GhoYpkOzAfPMBqHw2gscmf9r8sdtBZEpSXq2TviZdXwamag==}
     engines: {node: '>=22'}
 
   '@pinojs/redact@0.4.0':
@@ -1775,13 +1778,14 @@ snapshots:
     dependencies:
       '@chainsafe/is-ip': 2.1.0
 
-  '@deltadao/nautilus@2.0.0-beta.3(@oceanprotocol/lib@9.2.2(@oasisprotocol/sapphire-paratime@2.3.0)(supports-color@10.2.2)(typescript@5.9.3))(debug@4.4.3(supports-color@10.2.2))(ethers@6.17.0)(supports-color@10.2.2)':
+  '@deltadao/nautilus@2.0.0-beta.4(@oceanprotocol/lib@10.1.0(@oasisprotocol/sapphire-paratime@2.3.0)(supports-color@10.2.2)(typescript@5.9.3))(debug@4.4.3(supports-color@10.2.2))(ethers@6.17.0)(supports-color@10.2.2)':
     dependencies:
-      '@oceanprotocol/ddo-js': 1.0.0(supports-color@10.2.2)
-      '@oceanprotocol/lib': 9.2.2(@oasisprotocol/sapphire-paratime@2.3.0)(supports-color@10.2.2)(typescript@5.9.3)
+      '@oceanprotocol/ddo-js': 1.1.0(supports-color@10.2.2)
+      '@oceanprotocol/lib': 10.1.0(@oasisprotocol/sapphire-paratime@2.3.0)(supports-color@10.2.2)(typescript@5.9.3)
       axios: 1.20.0(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)
       decimal.js: 10.6.0
       ethers: 6.17.0
+      jose: 6.2.13
     transitivePeerDependencies:
       - bufferutil
       - debug
@@ -2183,9 +2187,9 @@ snapshots:
       '@oasisprotocol/deoxysii': 0.0.6
       cborg: 1.10.2
 
-  '@oceanprotocol/contracts@2.10.0': {}
+  '@oceanprotocol/contracts@3.2.0': {}
 
-  '@oceanprotocol/ddo-js@1.0.0(supports-color@10.2.2)':
+  '@oceanprotocol/ddo-js@1.1.0(supports-color@10.2.2)':
     dependencies:
       ethers: 6.17.0
       jsonld: 9.0.0
@@ -2197,7 +2201,7 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  '@oceanprotocol/lib@9.2.2(@oasisprotocol/sapphire-paratime@2.3.0)(supports-color@10.2.2)(typescript@5.9.3)':
+  '@oceanprotocol/lib@10.1.0(@oasisprotocol/sapphire-paratime@2.3.0)(supports-color@10.2.2)(typescript@5.9.3)':
     dependencies:
       '@chainsafe/libp2p-noise': 17.0.0
       '@chainsafe/libp2p-yamux': 8.0.1
@@ -2213,7 +2217,7 @@ snapshots:
       '@libp2p/websockets': 10.1.25
       '@multiformats/multiaddr': 13.0.3
       '@oasisprotocol/sapphire-ethers-v6': 6.0.1(@oasisprotocol/sapphire-paratime@2.3.0)(ethers@6.17.0)(typescript@5.9.3)
-      '@oceanprotocol/ddo-js': 1.0.0(supports-color@10.2.2)
+      '@oceanprotocol/ddo-js': 1.1.0(supports-color@10.2.2)
       bignumber.js: 11.1.5
       cross-fetch: 4.1.0
       crypto-js: 4.2.0

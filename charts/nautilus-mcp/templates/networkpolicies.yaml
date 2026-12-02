@@ -60,16 +60,6 @@ spec:
               {{- include "nautilus-mcp.netRole" "signer" | nindent 14 }}
       ports:
         - { protocol: TCP, port: {{ $signerPort }} }
-    {{- if .Values.waltidProxy.enabled }}
-    # walt.id only through the route-allowlist proxy. There is no rule to walt.id itself.
-    - to:
-        - podSelector:
-            matchLabels:
-              {{- $sel | nindent 14 }}
-              {{- include "nautilus-mcp.netRole" "waltid-proxy" | nindent 14 }}
-      ports:
-        - { protocol: TCP, port: {{ .Values.waltidProxy.port }} }
-    {{- end }}
     # OpenBao: KV for secrets. The gateway's OpenBao policy denies every secp/ path.
     {{- include "nautilus-mcp.openbaoEgress" . | nindent 4 }}
     {{- include "nautilus-mcp.postgresEgress" . | nindent 4 }}
@@ -110,43 +100,9 @@ spec:
     {{- with $np.extraSignerEgress }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
-{{- if .Values.waltidProxy.enabled }}
----
-# 4. walt.id proxy: only the gateway may call it; it may call only walt.id.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: {{ $fullname }}-waltid-proxy
-  labels:
-    {{- include "nautilus-mcp.componentLabels" (list . "waltid-proxy") | nindent 4 }}
-spec:
-  podSelector:
-    matchLabels:
-      {{- $sel | nindent 6 }}
-      {{- include "nautilus-mcp.netRole" "waltid-proxy" | nindent 6 }}
-  policyTypes: [Ingress, Egress]
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              {{- $sel | nindent 14 }}
-              {{- include "nautilus-mcp.netRole" "gateway" | nindent 14 }}
-      ports:
-        - { protocol: TCP, port: {{ .Values.waltidProxy.port }} }
-  egress:
-    {{- include "nautilus-mcp.dnsEgress" . | nindent 4 }}
-    {{- if include "nautilus-mcp.hasPeers" $np.waltid }}
-    - to:
-        {{- include "nautilus-mcp.peers" $np.waltid | nindent 8 }}
-      ports:
-        - { protocol: TCP, port: {{ $np.waltid.port }} }
-    {{- else }}
-    {{- include "nautilus-mcp.externalEgress" . | nindent 4 }}
-    {{- end }}
-{{- end }}
 {{- if .Values.migrations.enabled }}
 ---
-# 5. Migration job: Postgres only.
+# 4. Migration job: Postgres only.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -165,7 +121,7 @@ spec:
 {{- end }}
 {{- if .Values.keycloakSetup.enabled }}
 ---
-# 6. Keycloak setup job: Keycloak only.
+# 5. Keycloak setup job: Keycloak only.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -184,7 +140,7 @@ spec:
 {{- end }}
 {{- if .Values.openbao.enabled }}
 ---
-# 7. Bundled OpenBao: API only from signer, gateway and named operator peers; Raft only
+# 6. Bundled OpenBao: API only from signer, gateway and named operator peers; Raft only
 #    between OpenBao pods; egress to DNS, peers, the API server (TokenReview) and the KMS.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

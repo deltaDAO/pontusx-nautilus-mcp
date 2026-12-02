@@ -63,6 +63,23 @@ describe('SecretRegistry / guardOutput', () => {
     assert.equal(registry.redact(ec).text, REDACTED)
   })
 
+  it('redacts wallet access keys, access tokens and DPoP authorisations', () => {
+    // Built at runtime and low in entropy, so secret scanners do not take them for real ones.
+    const key = `pxk_${'a2'.repeat(8)}_${'K'.repeat(49)}`
+    const token = `pxt_${'T'.repeat(43)}`
+    const { value } = guardOutput(
+      { error: `refused ${key}`, header: `Authorization: DPoP ${token}`, upper: key.toUpperCase(), id: 'ak_01J9ZQ4V8M' },
+      new SecretRegistry()
+    )
+    assert.deepEqual(value, {
+      error: `refused ${REDACTED}`,
+      header: `Authorization: DPoP ${REDACTED}`,
+      upper: REDACTED,
+      // The key id is not secret and stays readable.
+      id: 'ak_01J9ZQ4V8M'
+    })
+  })
+
   it('redacts values under credential-named keys', () => {
     const { value, redactions } = guardOutput({ client_secret: 'x', apiKey: 'y', nested: { Authorization: 'z' } }, new SecretRegistry())
     assert.equal(redactions, 3)
