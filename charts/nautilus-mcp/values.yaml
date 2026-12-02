@@ -150,6 +150,7 @@ gateway:
     # with the credentials assets ask for. Add "Answer requests that are not bound to a
     # consumer address" only while agents buy Gaia-X gated assets from nodes that send
     # unbound Gaia-X (jwt_vc_json) requests, and turn it off once they send bound requests.
+    # Optionally "Read credential list" (issuers in list_credentials and the Gaia-X check).
     # Rotate by updating the Secret; the gateway re-reads the file when the wallet refuses
     # the key.
     PONTUSX_ACCESS_KEY: { name: "", key: "" }

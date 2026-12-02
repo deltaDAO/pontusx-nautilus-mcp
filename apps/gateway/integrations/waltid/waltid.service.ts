@@ -6,7 +6,10 @@ import {
   type CredentialProvider,
   PolicyDeniedError,
   type WalletApi2AccessKeyOptions,
-  WalletApi2CredentialProvider
+  WalletApi2CredentialProvider,
+  WalletApi2CredentialReader,
+  type WalletApi2CredentialReaderAccessKeyOptions,
+  WaltIdWalletError
 } from '@deltadao/nautilus'
 import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common'
 import type { Signer } from 'ethers'
@@ -15,6 +18,7 @@ import {
   AUDIT,
   type AuditFields,
   type AuditRecorder,
+  type CredentialListing,
   GATEWAY_CONFIG,
   type GatewayConfig,
   SECRET_REGISTRY,
@@ -26,11 +30,13 @@ import {
 import { nodeTrusted } from './allowlist.js'
 import {
   actorFor,
+  displayIssuer,
   guardChallenge,
   type PresentationContext,
   type PresentationPolicy,
   presentationScope,
-  selectCredentials
+  selectCredentials,
+  untrustedText
 } from './presentation.js'
 
 /** An access key that ends within this many days is reported by `health()`. */
@@ -43,6 +49,18 @@ const EXPIRY_WARNING_DAYS = 14
 const SCOPE_TTL_MS = 30_000
 
 export type AccessKeyProvider = WalletApi2CredentialProvider & { readonly tokenSource: AccessKeyTokenSource }
+export type AccessKeyReader = WalletApi2CredentialReader & { readonly tokenSource: AccessKeyTokenSource }
+
+/**
+ * Codes with which the gateway says the key lacks the "Read credential list" right.
+ * nautilus's own `scope_not_requested` (the reader's token never asked for the scope) is a
+ * gateway bug, not the admin's to fix, so it stays an error.
+ */
+const READ_NOT_ALLOWED = new Set(['scope_not_enabled', 'invalid_scope'])
+
+/** Longest credential id, and format or store passed on from the wallet's metadata. */
+const MAX_ID = 120
+const MAX_SHORT = 40
 
 /**
  * The organisation's walt.id wallet-api2, reached with the organisation's access key
@@ -61,7 +79,9 @@ export type AccessKeyProvider = WalletApi2CredentialProvider & { readonly tokenS
 export class WaltIdIntegration implements WaltIdService, OnModuleDestroy {
   private readonly policy: PresentationPolicy
   private inner?: Promise<AccessKeyProvider>
+  private reader?: Promise<AccessKeyReader>
   private scope?: { value: Promise<AccessKeyScope>; until: number }
+  private listing?: { value: Promise<CredentialListing>; until: number; scopeKey: string }
 
   constructor(
     @Inject(GATEWAY_CONFIG) private readonly config: GatewayConfig,
@@ -89,28 +109,52 @@ export class WaltIdIntegration implements WaltIdService, OnModuleDestroy {
     return WalletApi2CredentialProvider.withAccessKey(options)
   }
 
+  /** How nautilus's credential reader is made; tests replace it. */
+  protected createReader(options: WalletApi2CredentialReaderAccessKeyOptions): AccessKeyReader {
+    return WalletApi2CredentialReader.withAccessKey(options)
+  }
+
   /**
-   * nautilus's provider, made at first use: it is pinned to the organisation wallet's
-   * address, which only the signer knows. Pinning makes the key act from that wallet only,
-   * and lets `check()` answer for a key with several wallets.
+   * The options both nautilus clients share: the gateway, the key, the organisation wallet's
+   * address (which only the signer knows; pinning makes the key act from that wallet only,
+   * and lets `check()` answer for a key with several wallets), the organisation and the
+   * actor.
    */
+  private async keyOptions(): Promise<WalletApi2CredentialReaderAccessKeyOptions> {
+    const c = this.config
+    return {
+      gateway: AccessKeyTokenSource.gatewayUrl(c.PONTUSX_WALLET_URL),
+      ...(c.PONTUSX_ACCESS_KEY_FILE ? { accessKeyFile: c.PONTUSX_ACCESS_KEY_FILE } : { accessKey: c.PONTUSX_ACCESS_KEY }),
+      address: await this.signer.getAddress(),
+      ...(c.PONTUSX_ORGANIZATION ? { organization: c.PONTUSX_ORGANIZATION } : {}),
+      actor: () => actorFor(this.signer.currentCallContext()?.onBehalfOf.sub),
+      allowInsecureTransport: c.ALLOW_INSECURE_HTTP
+    }
+  }
+
+  /** nautilus's provider (token scope `present`), made at first use. */
   private provider(): Promise<AccessKeyProvider> {
-    this.inner ??= (async () => {
-      const c = this.config
-      return this.createProvider({
-        gateway: AccessKeyTokenSource.gatewayUrl(c.PONTUSX_WALLET_URL),
-        ...(c.PONTUSX_ACCESS_KEY_FILE ? { accessKeyFile: c.PONTUSX_ACCESS_KEY_FILE } : { accessKey: c.PONTUSX_ACCESS_KEY }),
-        address: await this.signer.getAddress(),
-        ...(c.PONTUSX_ORGANIZATION ? { organization: c.PONTUSX_ORGANIZATION } : {}),
-        actor: () => actorFor(this.signer.currentCallContext()?.onBehalfOf.sub),
-        allowInsecureTransport: c.ALLOW_INSECURE_HTTP,
+    this.inner ??= (async () =>
+      this.createProvider({
+        ...(await this.keyOptions()),
         onSelectCredentials: (matches, preview) => selectCredentials(matches, preview, this.policy)
-      })
-    })().catch((error) => {
+      }))().catch((error) => {
       this.inner = undefined
       throw error
     })
     return this.inner
+  }
+
+  /**
+   * nautilus's credential reader, made at first use. It holds a token of its own with only
+   * the scope `read_credentials`, so a key without that right still presents.
+   */
+  private credentialReader(): Promise<AccessKeyReader> {
+    this.reader ??= (async () => this.createReader(await this.keyOptions()))().catch((error) => {
+      this.reader = undefined
+      throw error
+    })
+    return this.reader
   }
 
   credentialProvider(): CredentialProvider {
@@ -233,6 +277,54 @@ export class WaltIdIntegration implements WaltIdService, OnModuleDestroy {
     return value
   }
 
+  /**
+   * Issuer, format and store of the credentials in `scope`, asked at most every
+   * SCOPE_TTL_MS and again as soon as the scope names other credentials; a failure is not
+   * reused. Only credentials in `scope` are returned, so the list never shows one the key
+   * may no longer present. wallet-api2 lists only the key's credentials, as metadata without
+   * subject or label; each value is cut to one short line (`untrustedText`), and an issuer
+   * that is not a plain DID or https URL is replaced (`displayIssuer`). A key without
+   * the "Read credential list" right gives `readable: false` instead of an error, so the
+   * tools still show the credential ids.
+   */
+  listCredentials(scope: Pick<AccessKeyScope, 'keyId' | 'credentialIds'>): Promise<CredentialListing> {
+    const now = Date.now()
+    const scopeKey = JSON.stringify([scope.keyId, [...scope.credentialIds].sort()])
+    if (this.listing && this.listing.until > now && this.listing.scopeKey === scopeKey) return this.listing.value
+    const inScope = new Set(scope.credentialIds)
+    const value = (async (): Promise<CredentialListing> => {
+      try {
+        const credentials = await (await this.credentialReader()).listCredentials()
+        return {
+          readable: true,
+          credentials: credentials
+            .filter(({ id }) => inScope.has(id))
+            .map(({ id, format, issuer, store, addedAt }) => ({
+              id: untrustedText(id, MAX_ID),
+              format: untrustedText(String(format), MAX_SHORT),
+              ...(issuer ? { issuer: displayIssuer(issuer) } : {}),
+              ...(store ? { store: untrustedText(store, MAX_SHORT) } : {}),
+              ...(addedAt ? { addedAt: untrustedText(addedAt, MAX_SHORT) } : {})
+            }))
+        }
+      } catch (error) {
+        if (error instanceof WaltIdWalletError && error.code && READ_NOT_ALLOWED.has(error.code))
+          return {
+            readable: false,
+            reason:
+              'the access key may not read the credential list; an admin turns on "Read credential list" for it (wallet UI: Access keys, the key, Edit)'
+          }
+        throw error
+      }
+    })()
+    const entry = { value, until: now + SCOPE_TTL_MS, scopeKey }
+    this.listing = entry
+    value.catch(() => {
+      if (this.listing === entry) this.listing = undefined
+    })
+    return value
+  }
+
   async health(): Promise<{ ok: boolean; detail: string }> {
     let scope: AccessKeyScope
     try {
@@ -261,10 +353,12 @@ export class WaltIdIntegration implements WaltIdService, OnModuleDestroy {
 
   // #endregion
 
-  /** Ends this process's live token, so it stops counting toward the key's live tokens now. */
+  /** Ends this process's live tokens, so they stop counting toward the key's live tokens now. */
   async onModuleDestroy(): Promise<void> {
-    const inner = await this.inner?.catch(() => undefined)
-    await inner?.tokenSource.revoke(AbortSignal.timeout(5_000)).catch(() => undefined)
+    const sources = await Promise.all([this.inner?.catch(() => undefined), this.reader?.catch(() => undefined)])
+    await Promise.all(
+      sources.map((source) => source?.tokenSource.revoke(AbortSignal.timeout(5_000)).catch(() => undefined))
+    )
   }
 }
 

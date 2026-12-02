@@ -14,9 +14,10 @@ strictDepBuilds: true
 allowBuilds: {}
 # Reviewed exceptions to minimumReleaseAge. Each entry is pinned to one version and states why.
 minimumReleaseAgeExclude:
-  # First-party: published by deltaDAO/nautilus's release workflow with SLSA provenance. Its
-  # access-key client is what this gateway moves to. Reviewed 2026-12-02; drop after 2026-12-05.
-  - "@deltadao/nautilus@2.0.0-beta.4"
+  # First-party: published by deltaDAO/nautilus's release workflow with SLSA provenance. Adds
+  # WalletApi2CredentialReader (read_credentials) for list_credentials and the Gaia-X issuer check.
+  # Reviewed 2026-12-02; drop after 2026-12-05.
+  - "@deltadao/nautilus@2.0.0-beta.5"
 # Reviewed exceptions to trustPolicy. Each entry is pinned to one version and states why.
 trustPolicyExclude:
   # Type definitions only (no runtime code), required by @types/node@22; published by the
@@ -37,4 +38,4 @@ overrides:
   "@hono/node-server": 2.1.6
 
 patchedDependencies:
-  '@deltadao/nautilus@2.0.0-beta.4': patches/nautilus-free-compute-orders.patch
+  '@deltadao/nautilus@2.0.0-beta.5': patches/nautilus-free-compute-orders.patch
