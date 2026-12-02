@@ -731,8 +731,14 @@ export class OceanTools {
           cost: {
             orders: await this.display(orders),
             nodeFeesAndEscrowAtMost: await this.display(nodeBudget),
-            totalAtMost: await this.display(total),
-            note: input.free ? 'Reuse or place zero-price on-chain orders for the dataset and algorithm. New orders require network gas. Compute resources and escrow cost zero.' : "Provider fees and escrow are the node's quote when the job starts, in the payment token; the job is refused if they exceed this ceiling or the spend caps."
+            ...(input.free ? {
+              paymentTokenTotalAtMost: await this.display(total),
+              networkGasEstimate: await this.nautilus.estimateFreeOrderGas(),
+              note: 'Gas estimate at current rates for two input orders, allowing four transactions at 300,000 gas each. An on-chain reuse or atomic order takes one transaction per input. An existing order used as-is takes none. Actual network fees vary.'
+            } : {
+              totalAtMost: await this.display(total),
+              note: "Provider fees and escrow are the node's quote when the job starts, in the payment token; the job is refused if they exceed this ceiling or the spend caps."
+            })
           },
           deliverResultsTo: `${this.config.NEXTCLOUD_INBOX_FOLDER}/${ctx.principal.username}/ (with get_compute_result)`,
           payer: await this.nautilus.walletAddress()
@@ -741,7 +747,7 @@ export class OceanTools {
           ctx,
           {
             kind: 'start_compute',
-            input: { ...input, ...(input.free && { orderFreeInputs: true }), datasetServiceId: datasetPrice.serviceId, algorithmServiceId: algorithmPrice.serviceId },
+            input: { ...input, ...(input.free && { orderFreeInputs: true, freeOrderGasQuoted: true }), datasetServiceId: datasetPrice.serviceId, algorithmServiceId: algorithmPrice.serviceId },
             summary,
             spendEstimate: total.toString(),
             idempotencyKey: computeJobKey(ctx.principal.sub, input, datasetPrice, algorithmPrice, nodeBudget)

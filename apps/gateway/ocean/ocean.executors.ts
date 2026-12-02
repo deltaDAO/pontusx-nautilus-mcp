@@ -536,8 +536,8 @@ export class OceanExecutors {
     try {
       if (input.free) {
         assertFreeComputeServices(priced.datasetPrice, priced.algorithmPrice)
-        if (job.input.orderFreeInputs !== true)
-          throw new OceanToolError('request a new confirmation covering the free compute input orders')
+        if (job.input.orderFreeInputs !== true || job.input.freeOrderGasQuoted !== true)
+          throw new OceanToolError('request a new confirmation covering the network gas for the free compute input orders')
         const free = await nautilus.freeCompute({ ...inputs, orderFreeInputs: true, signal: ctx.signal })
         result = free
         txHashes = [...new Set(Object.values(free.orders ?? {}))]

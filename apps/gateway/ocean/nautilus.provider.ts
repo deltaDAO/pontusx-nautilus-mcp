@@ -8,7 +8,7 @@ import {
   type ProviderFeeQuote,
   type RemoteStore
 } from '@deltadao/nautilus'
-import { Contract, formatUnits, getAddress, JsonRpcProvider, parseUnits, type Provider } from 'ethers'
+import { Contract, formatEther, formatUnits, getAddress, JsonRpcProvider, parseUnits, type Provider } from 'ethers'
 import type { Logger } from 'pino'
 import { guardOutput } from '../../../libs/secrets/index.js'
 import {
@@ -88,6 +88,35 @@ export class NautilusService implements NautilusProvider {
   get provider(): Provider {
     if (!this.signer.provider) throw new Error('the wallet signer has no provider')
     return this.signer.provider
+  }
+
+  /** Budgetary estimate before the node supplies signed order calldata and the SDK selects its settlement path. */
+  async estimateFreeOrderGas(): Promise<string> {
+    // Each of the two inputs can need dispense + startOrder. An atomic order or on-chain
+    // reuse costs one transaction instead, while reusing an existing hash needs none.
+    const transactions = 4n
+    const gasPerTransaction = 300_000n
+    const fees = await this.provider.getFeeData()
+    const price = fees.maxFeePerGas ?? fees.gasPrice
+    if (price === null) throw new Error('RPC returned no gas price for the free input order estimate')
+
+    let perTransaction = gasPerTransaction * price
+    // OP Stack also charges for L1 data and can charge an operator fee. Ask the
+    // predeploy at current rates, allowing 2 KiB for each unsigned order transaction.
+    const opStack = [10, 8453, 84532, 11155420].includes(this.config.CHAIN_ID)
+    if (opStack) {
+      const oracle = new Contract('0x420000000000000000000000000000000000000F', [
+        'function getL1FeeUpperBound(uint256) view returns (uint256)',
+        'function getOperatorFee(uint256) view returns (uint256)'
+      ], this.provider)
+      const [dataFee, operatorFee] = await Promise.all([
+        oracle.getL1FeeUpperBound(2048) as Promise<bigint>,
+        oracle.getOperatorFee(gasPerTransaction) as Promise<bigint>
+      ])
+      perTransaction += dataFee + operatorFee
+    }
+    const estimate = transactions * perTransaction
+    return opStack ? `${formatEther(estimate)} ETH` : `${estimate} wei (native currency)`
   }
 
   /** The ERC20 that spend limits are counted in (`PAYMENT_TOKEN`). */
