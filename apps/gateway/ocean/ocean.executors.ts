@@ -105,8 +105,8 @@ export class OceanExecutors {
   }
 
   /** The instance, with the signer's call context set for this job's async flow. */
-  private instance(ctx: WorkerContext): Promise<Nautilus> {
-    return this.nautilus.get({ ...ctx.onBehalfOf, requestId: ctx.requestId })
+  private instance(ctx: WorkerContext, signal?: AbortSignal): Promise<Nautilus> {
+    return this.nautilus.get({ ...ctx.onBehalfOf, requestId: ctx.requestId, signal })
   }
 
   private async assetOf(nautilus: Nautilus, did: string) {
@@ -497,7 +497,7 @@ export class OceanExecutors {
 
   private async compute(job: JobRecord, ctx: WorkerContext): Promise<JobOutcome> {
     const input = job.input as unknown as ComputeInput
-    const nautilus = await this.instance(ctx)
+    const nautilus = await this.instance(ctx, input.free ? ctx.signal : undefined)
     const [dataset, algorithm] = await Promise.all([
       this.assetOf(nautilus, input.datasetDid),
       this.assetOf(nautilus, input.algorithmDid)

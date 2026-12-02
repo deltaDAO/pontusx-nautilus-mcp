@@ -64,10 +64,11 @@ export class NautilusService implements NautilusProvider {
    * Sets the signer's call context for the caller's async flow (synchronously, before the
    * first await, so it carries into the caller's continuation) and returns the instance.
    */
-  get(onBehalfOf?: { sub: string; username: string; requestId: string }): Promise<Nautilus> {
+  get(onBehalfOf?: { sub: string; username: string; requestId: string; signal?: AbortSignal }): Promise<Nautilus> {
     if (onBehalfOf)
       this.signer.setCallContext({
         requestId: onBehalfOf.requestId,
+        signal: onBehalfOf.signal,
         onBehalfOf: { sub: onBehalfOf.sub, username: onBehalfOf.username }
       })
     this.instance ??= this.create().catch((error) => {
