@@ -18,7 +18,7 @@ walt.id wallet-api2 and the pontusx wallet UI (reached through its API gateway),
 ocean-node / pontusx-node (Apache-2.0). The compose development stack pulls some of them
 as unmodified upstream images for local testing only.
 
-## npm packages (328)
+## npm packages (327)
 
 | Package | Version | License | Source |
 | --- | --- | --- | --- |
@@ -34,7 +34,7 @@ as unmodified upstream images for local testing only.
 | @digitalbazaar/http-client | 4.4.0 | BSD-3-Clause | https://github.com/digitalbazaar/http-client |
 | @dnsquery/dns-packet | 6.1.1 | MIT | https://github.com/dnsquery/dns-packet |
 | @ecies/ciphers | 0.2.6 | MIT | https://github.com/ecies/js-ciphers |
-| @hono/node-server | 2.1.5 | MIT | https://github.com/honojs/node-server |
+| @hono/node-server | 2.1.6 | MIT | https://github.com/honojs/node-server |
 | @leichtgewicht/ip-codec | 2.0.5 | MIT | https://github.com/martinheidegger/ip-codec |
 | @libp2p/bootstrap | 12.0.36 | Apache-2.0 OR MIT | https://github.com/libp2p/js-libp2p |
 | @libp2p/circuit-relay-v2 | 4.2.17 | Apache-2.0 OR MIT | https://github.com/libp2p/js-libp2p |
@@ -174,7 +174,7 @@ as unmodified upstream images for local testing only.
 | has-tostringtag | 1.0.2 | MIT | https://github.com/inspect-js/has-tostringtag |
 | hashlru | 2.3.0 | MIT | https://github.com/dominictarr/hashlru |
 | hasown | 2.0.4 | MIT | https://github.com/inspect-js/hasOwn |
-| hono | 4.13.14 | MIT | https://github.com/honojs/hono |
+| hono | 4.13.16 | MIT | https://github.com/honojs/hono |
 | http-errors | 2.0.1 | MIT | https://github.com/jshttp/http-errors |
 | https-proxy-agent | 5.0.1 | MIT | https://github.com/TooTallNate/node-https-proxy-agent |
 | iconv-lite | 0.7.3 | MIT | https://github.com/pillarjs/iconv-lite |
@@ -345,8 +345,7 @@ as unmodified upstream images for local testing only.
 | whatwg-url | 5.0.0 | MIT | https://github.com/jsdom/whatwg-url |
 | wherearewe | 2.0.1 | Apache-2.0 OR MIT | https://github.com/achingbrain/wherearewe |
 | wrappy | 1.0.2 | ISC | https://github.com/npm/wrappy |
-| ws | 8.21.0 | MIT | https://github.com/websockets/ws |
-| ws | 8.22.0 | MIT | https://github.com/websockets/ws |
+| ws | 8.23.0 | MIT | https://github.com/websockets/ws |
 | xtend | 4.0.2 | MIT | https://github.com/Raynos/xtend |
 | yallist | 4.0.0 | ISC | https://github.com/isaacs/yallist |
 | zod | 4.6.7 | MIT | https://github.com/colinhacks/zod |
@@ -578,7 +577,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @hono/node-server@2.1.5
+### @hono/node-server@2.1.6
 
 ```text
 MIT License
@@ -3029,7 +3028,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### hono@4.13.14
+### hono@4.13.16
 
 ```text
 MIT License
@@ -5333,7 +5332,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### ws@8.21.0, ws@8.22.0
+### ws@8.23.0
 
 ```text
 Copyright (c) 2011 Einar Otto Stangvik <einaros@gmail.com>

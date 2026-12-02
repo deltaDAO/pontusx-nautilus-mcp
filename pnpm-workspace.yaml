@@ -26,3 +26,12 @@ trustPolicyExclude:
 overrides:
   # CVE-2026-113872 (HIGH) in multer 2.4.0, via @nestjs/platform-express 12.2.0.
   multer: 2.5.0
+  # CVE-2026-140009 (HIGH, GHSA-37g9-w4hg-h9qr) in ws <8.23.0: memory exhaustion via
+  # unbounded pong responses. ethers 6.17.0 pins ws 8.21.0; @libp2p/websockets takes ^8.18.3.
+  ws: 8.23.0
+  # Hono advisories fixed in 4.13.16 (GHSA-46wx-v44x-9hh2, GHSA-4h7h-rv7c-7m2v,
+  # GHSA-4m76-xfj5-7975, GHSA-h7mg-cq63-vhpq, GHSA-3gg2-335m-rxc6), via @modelcontextprotocol/node.
+  hono: 4.13.16
+  # GHSA-jpvv-r467-5p4w and GHSA-qv5m-9pm6-hqp3 in @hono/node-server <2.1.6, via
+  # @modelcontextprotocol/node.
+  "@hono/node-server": 2.1.6
