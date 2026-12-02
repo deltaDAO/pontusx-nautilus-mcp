@@ -106,10 +106,9 @@ gateway:
     # The escrow paid compute funds. Empty: the chain's EnterpriseEscrow in Ocean's address
     # data (v2 on OP Sepolia). Set it only when the node quotes another one, and then exactly
     # the one the node quotes: pontusx-node on OP Sepolia still quotes the v1 EnterpriseEscrow
-    # 0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02 (the examples set it; the signer's OP Sepolia
-    # defaults allow it). Empty it once the node moves to contracts 3.x: a wrong pin refuses
-    # paid compute before anything is spent. A signer policy file that sets `escrows` must
-    # list it.
+    # 0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02 (the examples set it). The signer gets the
+    # same pin unless signer.config.ESCROW_ADDRESS sets one. Empty it once the node moves to
+    # contracts 3.x: a wrong pin refuses paid compute before anything is spent.
     ESCROW_ADDRESS: ""
     MAX_PER_ORDER: "0"
     MAX_PER_USER_DAY: "0"
@@ -148,9 +147,11 @@ gateway:
     VERIFICATION_RPC_URL: { name: "", key: "" }
     # Required. The access key (pxk_...) an org admin issued on the wallet UI's Access keys
     # page. It acts from the wallet of the signer's address; rights: "Present credentials",
-    # the credentials assets ask for, and "Answer requests that are not bound to a consumer
-    # address" (today's Gaia-X sessions). Rotate by updating the Secret; the gateway re-reads
-    # the file when the wallet refuses the key.
+    # with the credentials assets ask for. Add "Answer requests that are not bound to a
+    # consumer address" only while agents buy Gaia-X gated assets from nodes that send
+    # unbound Gaia-X (jwt_vc_json) requests, and turn it off once they send bound requests.
+    # Rotate by updating the Secret; the gateway re-reads the file when the wallet refuses
+    # the key.
     PONTUSX_ACCESS_KEY: { name: "", key: "" }
 
   # Extra plain env entries (name/value or valueFrom). Do not put secrets here.
@@ -227,6 +228,10 @@ signer:
     BAO_SECP_MOUNT: secp
     # The address generated in the key ceremony (deploy/openbao/RUNBOOK.md).
     WALLET_ADDRESS: ""
+    # The only escrow the wallet may fund and authorise; the chain's other known escrows
+    # allow only withdraw and revoking authorisations. Empty: gateway.config.ESCROW_ADDRESS,
+    # or, when that is empty too, every escrow of the chain in use.
+    ESCROW_ADDRESS: ""
     RECEIPT_TIMEOUT_SECONDS: "180"
 
   secrets:

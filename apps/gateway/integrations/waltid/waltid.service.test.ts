@@ -33,10 +33,14 @@ const account = (overrides: Partial<AccessKeyAccount> = {}): AccessKeyAccount =>
 interface Fake {
   options?: WalletApi2AccessKeyOptions
   presented: CredentialChallenge[]
+  /** Presentations the fake wallet submitted (after `onSelectCredentials` returned). */
+  submitted: number
   /** What the fake wallet does after nautilus would have asked onSelectCredentials. */
   afterSelect?: () => Promise<void>
   account: () => Promise<AccessKeyAccount>
   revoked: number
+  /** Audit rows the fake recorder fails to write, as a database outage would. */
+  auditFails?: (event: AuditFields) => boolean
 }
 
 /** The service with nautilus's provider replaced by one that calls `onSelectCredentials` as nautilus does. */
@@ -58,7 +62,12 @@ class TestIntegration extends WaltIdIntegration {
         ...config
       } as GatewayConfig,
       { getAddress: async () => WALLET, currentCallContext: () => context } as never,
-      { record: async (event: AuditFields) => void events.push(event) },
+      {
+        record: async (event: AuditFields) => {
+          if (fake.auditFails?.(event)) throw new Error('audit trail unavailable')
+          events.push(event)
+        }
+      },
       new SecretRegistry()
     )
   }
@@ -71,7 +80,9 @@ class TestIntegration extends WaltIdIntegration {
       present: async (challenge: CredentialChallenge) => {
         fake.presented.push(challenge)
         const matches = { legal_person: [{ queryId: 'legal_person', credentialId: 'cred-1' }] }
+        // nautilus declines at the wallet, and submits nothing, when the hook throws.
         await options.onSelectCredentials?.(matches, previewFor())
+        fake.submitted++
         await fake.afterSelect?.()
       },
       tokenSource: {
@@ -85,7 +96,7 @@ class TestIntegration extends WaltIdIntegration {
 }
 
 const setup = (config: Partial<GatewayConfig> = {}, context?: SignerCallContext) => {
-  const fake: Fake = { presented: [], account: async () => account(), revoked: 0 }
+  const fake: Fake = { presented: [], submitted: 0, account: async () => account(), revoked: 0 }
   const events: AuditFields[] = []
   return { service: new TestIntegration(config, fake, events, context), fake, events }
 }
@@ -114,19 +125,66 @@ describe('WaltIdIntegration (wallet-api2 with an access key)', () => {
     assert.equal(fake.options!.accessKeyFile, undefined)
   })
 
-  it('audits a presentation with what was submitted and where', async () => {
+  it('redacts an inline key for the life of the process', () => {
+    const registry = new SecretRegistry(-1) // anything registered with a TTL expires at once
+    new WaltIdIntegration(
+      { PONTUSX_ACCESS_KEY: 'inline-test-key-value', TRUSTED_NODES: [], TRUSTED_VERIFIERS: [], GAIAX_TRUSTED_ISSUERS: [] } as unknown as GatewayConfig,
+      { getAddress: async () => WALLET, currentCallContext: () => undefined } as never,
+      { record: async () => undefined },
+      registry
+    )
+    assert.equal(registry.redact('key inline-test-key-value').count, 1)
+  })
+
+  it('audits a presentation with what was submitted and where: the attempt, then the outcome', async () => {
     const { service, fake, events } = setup({}, user)
     await service.credentialProvider().present(challengeFor())
     assert.equal(fake.presented.length, 1)
+    assert.deepEqual(
+      events.map((event) => event.outcome),
+      ['requested', 'succeeded']
+    )
+    for (const event of events) {
+      assert.equal(event.action, 'credential.presented')
+      assert.deepEqual(event.credentialIds, ['cred-1'])
+      assert.equal(event.verifier, 'verifier.example.com')
+      assert.equal(event.requestId, 'req-1')
+      assert.deepEqual(event.principal, { sub: 'user-sub-1', username: 'alice', clientId: 'worker' })
+      assert.equal(event.args?.holderDid, 'did:web:org.example.com')
+    }
+  })
+
+  it('writes the attempt row before the wallet submits', async () => {
+    const { service, fake, events } = setup({}, user)
+    let before: string[] = []
+    fake.afterSelect = async () => {
+      before = events.map((event) => event.outcome)
+    }
+    await service.credentialProvider().present(challengeFor())
+    assert.deepEqual(before, ['requested'])
+  })
+
+  it('declines the presentation when the attempt cannot be audited', async () => {
+    const { service, fake, events } = setup({}, user)
+    fake.auditFails = (event) => event.outcome === 'requested'
+    await assert.rejects(service.credentialProvider().present(challengeFor()), /could not be audited/)
+    assert.equal(fake.submitted, 0, 'nothing was submitted')
     assert.equal(events.length, 1)
-    const [event] = events
-    assert.equal(event.action, 'credential.presented')
-    assert.equal(event.outcome, 'succeeded')
-    assert.deepEqual(event.credentialIds, ['cred-1'])
-    assert.equal(event.verifier, 'verifier.example.com')
-    assert.equal(event.requestId, 'req-1')
-    assert.deepEqual(event.principal, { sub: 'user-sub-1', username: 'alice', clientId: 'worker' })
-    assert.equal(event.args?.holderDid, 'did:web:org.example.com')
+    assert.equal(events[0].outcome, 'denied')
+    assert.equal(events[0].credentialIds, undefined)
+  })
+
+  it('throws the presentation error, not the audit error, when the outcome cannot be audited', async () => {
+    const { service, fake } = setup()
+    fake.auditFails = (event) => event.outcome === 'failed'
+    fake.afterSelect = async () => {
+      throw new Error('The verifier rejected the presentation.')
+    }
+    await assert.rejects(service.credentialProvider().present(challengeFor()), /verifier rejected/)
+
+    fake.auditFails = () => true
+    const node = { nodeUri: 'https://other.example.com' } as OceanNodeClient
+    await assert.rejects(service.credentialProvider().present(challengeFor({ node })), /not a trusted node/)
   })
 
   it('refuses an untrusted node before the wallet is asked, and audits the refusal', async () => {
@@ -144,8 +202,11 @@ describe('WaltIdIntegration (wallet-api2 with an access key)', () => {
       throw new Error('The verifier rejected the presentation.')
     }
     await assert.rejects(service.credentialProvider().present(challengeFor()), /verifier rejected/)
-    assert.equal(events[0].outcome, 'failed')
-    assert.deepEqual(events[0].credentialIds, ['cred-1'])
+    assert.deepEqual(
+      events.map((event) => event.outcome),
+      ['requested', 'failed']
+    )
+    assert.deepEqual(events[1].credentialIds, ['cred-1'])
   })
 
   it('refuses an untrusted node in prepare, before nautilus opens a session or a token is asked', async () => {

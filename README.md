@@ -231,10 +231,14 @@ Manual steps (once):
    Put the app password into `NEXTCLOUD_APP_PASSWORD` in `.env` and
    `docker compose up -d gateway`. Without the app store, create a shared folder
    "Data Space - Publish" owned by `ocean-publisher` instead.
-2. **Access key.** An admin of the organisation creates a key on the wallet UI's Access keys
-   page (see [Organisation wallet and access key](#organisation-wallet-and-access-key)) and
-   puts it into `PONTUSX_ACCESS_KEY` in `.env`, with `PONTUSX_WALLET_URL`. Run `doctor`: the
-   `wallet (access key)` row shows the key, its wallet and its credentials.
+2. **Access key.** Use a dedicated development key, never the production one: the stack keeps
+   it in plain text in `.env` and `secrets/`, next to dev users and plain HTTP. An admin
+   creates it on the wallet UI's Access keys page for a test organisation or test wallet
+   (rights as in [Organisation wallet and access key](#organisation-wallet-and-access-key)),
+   with only the test credentials you need, a short expiry and an IP allowlist with your
+   machine's egress address. Put it into `PONTUSX_ACCESS_KEY` in `.env`, with
+   `PONTUSX_WALLET_URL`. Run `doctor`: the `wallet (access key)` row shows the key, its wallet
+   and its credentials.
 3. **pontusx-node.** The stack uses the external testnet node in `OCEAN_NODE_URL`, which must
    run the native SSI module. Set `TRUSTED_VERIFIERS` to its verifier host
    (`status.ssi.verifierPublicHost` in the node's status). A commented-out local `ocean-node`
@@ -261,8 +265,8 @@ only.
    - `CHAIN_ID=11155420` and `RPC_URL=https://sepolia.optimism.io` (the defaults), or your
      own OP Sepolia RPC.
    - `OCEAN_NODE_URL` (and `TRUSTED_NODES`): an ocean-node that indexes OP Sepolia.
-   - `PONTUSX_WALLET_URL` and `PONTUSX_ACCESS_KEY`: the wallet UI and an access key acting
-     from the wallet of the key's address; `TRUSTED_VERIFIERS` and `GAIAX_TRUSTED_ISSUERS` for
+   - `PONTUSX_WALLET_URL` and `PONTUSX_ACCESS_KEY`: the wallet UI and a development access key
+     (see the compose manual step 2) acting from the wallet of the key's address; `TRUSTED_VERIFIERS` and `GAIAX_TRUSTED_ISSUERS` for
      the Gaia-X presentation.
    - The [DDO store](#ddo-storage-ipfs-or-your-own-s3): with IPFS, `IPFS_UPLOAD_URL`,
      `IPFS_UPLOAD_AUTHORIZATION` and `IPFS_GATEWAY_URL` (the node's own `IPFS_GATEWAY`), or the
@@ -273,14 +277,15 @@ only.
    (`SIGNER_POLICY_FILE`): up to 100 transactions per day, no native value, and approvals of
    up to 100 devEURAU per day. Paid compute pays through escrow; add the payee addresses of the
    compute environments you use to `escrowPayees`, otherwise the signer refuses the escrow
-   transactions. The signer knows the Escrow v2 contracts of `@oceanprotocol/contracts` 3.2
-   (the ones ocean.js 10 uses on OP Sepolia) and accepts both the v1 and the v2 `authorize`.
-   It also keeps OP Sepolia's v1 escrows, which pontusx-node (on contracts 2.x) still quotes.
-   nautilus pays only the escrow it pins, though, so `.env.example` sets
+   transactions. An escrow authorisation must also name a payment token and stay within the
+   escrow caps (see `POLICY_FILE` in the [configuration reference](#configuration-reference)).
+   The signer knows the Escrow v2 contracts of `@oceanprotocol/contracts` 3.2 (the ones
+   ocean.js 10 uses on OP Sepolia) and OP Sepolia's v1 escrows, which pontusx-node (on
+   contracts 2.x) still quotes, and allows each generation's own `authorize` only.
+   nautilus pays only the escrow it pins, so `.env.example` sets
    `ESCROW_ADDRESS=0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02` (the v1 EnterpriseEscrow) for
-   pontusx-node on OP Sepolia. Empty it once the node moves to contracts 3.x; a wrong pin
-   refuses paid compute before anything is spent. A `POLICY_FILE` that sets
-   `escrows` replaces the defaults, so list every escrow there.
+   pontusx-node on OP Sepolia; compose passes it to the gateway and the signer. Empty it once
+   the node moves to contracts 3.x; a wrong pin refuses paid compute before anything is spent.
 3. `./init-secrets.sh && docker compose up -d --build`, then
    `docker compose run --rm gateway dist/apps/gateway/cli.js doctor`. `DDO store` must be
    green before a publish (it runs the same probe nautilus runs before minting).
@@ -306,8 +311,9 @@ has no rights; turn on only these:
 - **Acts from**: the organisation wallet of the signer's address (`WALLET_ADDRESS`). The
   gateway pins that address; a key acting from another wallet is refused.
 - **Present credentials**, with exactly the credentials the assets the agents buy ask for.
-- **Answer requests that are not bound to a consumer address**, when agents buy Gaia-X gated
-  assets: today's nodes send Gaia-X (`jwt_vc_json`) requests without that binding.
+- **Answer requests that are not bound to a consumer address**, only when agents buy Gaia-X
+  gated assets: today's nodes send Gaia-X (`jwt_vc_json`) requests without that binding. Turn
+  it off once the nodes send bound requests.
 - Not **Sign DDOs**: the gateway signs DDOs with the organisation wallet through the signer.
 - An **IP allowlist** with the cluster's egress addresses, and an expiry.
 
@@ -367,7 +373,8 @@ set the image digest, `KEYCLOAK_ISSUER`, `PUBLIC_URL`, `OCEAN_NODE_URL`,
 `NEXTCLOUD_URL`, `signer.config.WALLET_ADDRESS`, the NetworkPolicy peers (ingress
 controller, Postgres, OpenBao), `PONTUSX_WALLET_URL`, the access key Secret and the spend limits.
 The example targets OP Sepolia (`CHAIN_ID` 11155420, devEURAU) and pins `ESCROW_ADDRESS` to
-the v1 EnterpriseEscrow pontusx-node quotes there; empty it once the node moves to contracts 3.x.
+the v1 EnterpriseEscrow pontusx-node quotes there (the signer gets the same pin); empty it once
+the node moves to contracts 3.x.
 
 ```sh
 helm upgrade --install nautilus-mcp oci://ghcr.io/deltadao/charts/nautilus-mcp \
@@ -487,12 +494,13 @@ keys go under `config` / `gateway.config` / `signer.config` and secrets under
 | `SIGNER_TLS_CERT` | gateway | string |  |  | mTLS client certificate for gateway -> signer (PEM files). |
 | `SIGNER_TLS_KEY` | gateway | string |  |  | File path. Set by the chart (cert-manager or existing Secret). |
 | `SIGNER_TLS_CA` | gateway | string |  |  | File path. Set by the chart. |
-| `ESCROW_ADDRESS` | gateway | 0x address | the chain's EnterpriseEscrow in Ocean's address data |  | The escrow paid compute funds; it must be the one the node quotes. pontusx-node on OP Sepolia still quotes the v1 EnterpriseEscrow `0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02`, which the compose `.env.example` and the Helm examples set. Empty it once the node moves to contracts 3.x: a wrong pin refuses paid compute before anything is spent. The signer's OP Sepolia defaults allow it; a `POLICY_FILE` that sets `escrows` must list it. |
+| `ESCROW_ADDRESS` | gateway | 0x address | the chain's EnterpriseEscrow in Ocean's address data |  | The escrow paid compute funds; it must be the one the node quotes. pontusx-node on OP Sepolia still quotes the v1 EnterpriseEscrow `0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02`, which the compose `.env.example` and the Helm examples set. Empty it once the node moves to contracts 3.x: a wrong pin refuses paid compute before anything is spent. |
+| `ESCROW_ADDRESS` | signer | 0x address | the Helm chart passes `gateway.config.ESCROW_ADDRESS` |  | Give the signer the gateway's pin: the wallet may then fund and authorise only this escrow, and the chain's other known escrows allow only `withdraw` and revoking authorisations. Empty: every escrow of the chain in use. A pin that is no known escrow of the chain (contracts 3.2 or 2.10.0 address book) stops the signer at startup unless `POLICY_FILE` lists it under `escrows` (v2) or `legacyEscrows` (v1). |
 | `PONTUSX_WALLET_URL` | gateway | https URL | **required** |  | The organisation's wallet UI; the gateway uses `<url>/api/gateway`. |
 | `PONTUSX_ACCESS_KEY` | gateway | string | one of these two | yes | The organisation's access key (`pxk_...`). |
 | `PONTUSX_ACCESS_KEY_FILE` | gateway | file path | one of these two |  | A mounted file holding the key (preferred). Passed to nautilus as a path, which reads it again after the key is refused, so a rotated key is picked up without a restart. |
 | `PONTUSX_ORGANIZATION` | gateway | string |  |  | The organisation the key must belong to; checked on every token. |
-| `TRUSTED_VERIFIERS` | gateway | comma list | `(empty)` |  | Hosts the wallet may present to: the request's `request_uri`, `response_uri` and a host-naming `client_id`, and the verifier host the node announces. |
+| `TRUSTED_VERIFIERS` | gateway | comma list | `(empty)` |  | Hosts the wallet may present to: the request's `request_uri`, `response_uri` and a host-naming `client_id`, and the verifier host the node announces. Entries are `host`, `host:port` or a URL; the port must match, and an entry without one means the scheme's default (443 without a scheme, so `host`, `host:443` and `https://host` are the same). `host:*` allows any port. |
 | `GAIAX_TRUSTED_ISSUERS` | gateway | comma list | `(empty)` |  |  |
 | `GAIAX_CREDENTIAL_TYPES` | gateway | comma list | `gx:LegalPerson` |  |  |
 | `NEXTCLOUD_URL` | gateway | https URL | **required** |  |  |
@@ -525,7 +533,7 @@ keys go under `config` / `gateway.config` / `signer.config` and secrets under
 | `BAO_SECP_MOUNT` | signer | string | `secp` |  |  |
 | `WALLET_ADDRESS` | signer | 0x address |  |  | The wallet address held by the plugin. |
 | `LOCAL_PRIVATE_KEY` | signer | string |  | yes | Development only: a raw private key for KEY_BACKEND=local. |
-| `POLICY_FILE` | signer | string |  |  | JSON file with the transaction policy; defaults are derived from the Ocean ABIs. |
+| `POLICY_FILE` | signer | string |  |  | JSON file with the transaction policy (fields in `TxPolicyConfig`, [`libs/tx-policy/policy.ts`](libs/tx-policy/policy.ts)); unknown fields stop the signer. Contracts default to the Ocean address book; caps default to zero. Escrows by generation: `escrows` (v2), `legacyEscrows` (v1), `retiredEscrows` (only `withdraw` and revoking authorisations; defaults to the contracts 2.10.0 escrows that 3.2 replaced, so funds left there can be withdrawn). Every escrow `authorize` needs a token in `paymentTokens`, a payee in `escrowPayees`, and limits within `escrowMaxLockedAmount` (per token; default the token's `maxTokenApprovalPerDay`), `escrowMaxLockSeconds` (default 8 days), `escrowMaxLockCounts` (default 20) and, on v2, an expiry within `escrowMaxExpirySeconds` from now (default 9 days). Expiry 0 (never) is allowed unless `escrowRequireExpiry` is true, because nautilus 2.0.0-beta.4 authorises a new payee without expiry. Revoking (all limits 0) is always allowed. Deposits must be in `paymentTokens`. |
 | `TLS_CERT` | signer | string |  |  | File path of the signer server certificate. Set by the chart. |
 | `TLS_KEY` | signer | string |  |  | File path. Set by the chart. |
 | `TLS_CLIENT_CA` | signer | string |  |  | CA that issued the gateway's client certificate; enables mandatory mTLS. |

@@ -53,7 +53,8 @@ export type AccessKeyProvider = WalletApi2CredentialProvider & { readonly tokenS
  * The key's scope, set by an organisation admin on the wallet UI, decides which wallet it
  * acts from and which credentials it may present. On top of that the gateway presents only
  * for nodes on TRUSTED_NODES, to verifiers on TRUSTED_VERIFIERS, and audits every
- * presentation and refusal as `credential.presented`.
+ * presentation and refusal as `credential.presented`: a `requested` row before the wallet
+ * submits (no row, no presentation), then the outcome.
  */
 @Injectable()
 export class WaltIdIntegration implements WaltIdService, OnModuleDestroy {
@@ -73,10 +74,11 @@ export class WaltIdIntegration implements WaltIdService, OnModuleDestroy {
       allowInsecure: config.ALLOW_INSECURE_HTTP,
       trustedIssuers: config.GAIAX_TRUSTED_ISSUERS
     }
-    // An inline key is also redacted as an exact value. A key from PONTUSX_ACCESS_KEY_FILE
-    // is never read here (nautilus reads it, and again after a rotation), so for it the
-    // output guard's pxk_ shape rule is the only redaction. nautilus itself never logs it.
-    if (config.PONTUSX_ACCESS_KEY) registry.register(config.PONTUSX_ACCESS_KEY)
+    // An inline key is also redacted as an exact value, for the life of the process. A key
+    // from PONTUSX_ACCESS_KEY_FILE is never read here (nautilus reads it, and again after a
+    // rotation), so for it the output guard's pxk_ shape rules (plain and base64) are the
+    // only redaction. nautilus itself never logs it.
+    if (config.PONTUSX_ACCESS_KEY) registry.register(config.PONTUSX_ACCESS_KEY, { permanent: true })
   }
 
   // #region provider
@@ -116,7 +118,7 @@ export class WaltIdIntegration implements WaltIdService, OnModuleDestroy {
       prepare: async (context) => {
         if (!nodeTrusted(context.node.nodeUri, this.policy.trustedNodes)) {
           const reason = `The node ${context.node.nodeUri} is not a trusted node (TRUSTED_NODES); no credentials are presented for it.`
-          await this.audit.record({ ...this.auditBase(context), detail: reason })
+          await this.recordBestEffort({ ...this.auditBase(context), detail: reason })
           throw new CredentialPresentationError(reason, undefined, 'request-invalid')
         }
         const inner = await this.provider()
@@ -149,17 +151,30 @@ export class WaltIdIntegration implements WaltIdService, OnModuleDestroy {
     try {
       verifier = guardChallenge(challenge, this.policy)
     } catch (error) {
-      await this.audit.record({ ...base, detail: errorText(error) })
+      await this.recordBestEffort({ ...base, detail: errorText(error) })
       throw error
     }
 
-    const context: PresentationContext = { challenge, attempts: [] }
+    const context: PresentationContext = {
+      challenge,
+      attempts: [],
+      // Written before the wallet submits; if it fails, the wallet is told to decline.
+      recordAttempt: (attempt) =>
+        this.audit.record({
+          ...base,
+          outcome: 'requested',
+          credentialIds: attempt.credentialIds,
+          verifier: attempt.verifier,
+          args: { ...base.args, holderDid: attempt.holderDid },
+          detail: 'The wallet is asked to submit these credentials.'
+        })
+    }
     try {
       const inner = await this.provider()
       await presentationScope.run(context, () => inner.present(challenge))
     } catch (error) {
       const sent = context.attempts.at(-1)
-      await this.audit.record({
+      await this.recordBestEffort({
         ...base,
         // Once the wallet was asked to submit, the credentials may have reached the verifier.
         outcome: sent ? 'failed' : 'denied',
@@ -179,6 +194,14 @@ export class WaltIdIntegration implements WaltIdService, OnModuleDestroy {
       verifier: sent?.verifier ?? verifier,
       args: { ...base.args, holderDid: sent?.holderDid }
     })
+  }
+
+  /**
+   * Audits a refusal or failure that is about to be thrown. If the audit write fails too, the
+   * original error is still the one thrown; the recorder has logged the lost row.
+   */
+  private async recordBestEffort(event: AuditFields): Promise<void> {
+    await this.audit.record(event).catch(() => undefined)
   }
 
   // #endregion

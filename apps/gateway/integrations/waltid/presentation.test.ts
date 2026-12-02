@@ -11,6 +11,7 @@ import {
   defaultSelection,
   guardChallenge,
   outsideValidity,
+  type PresentationAttempt,
   type PresentationContext,
   type PresentationPolicy,
   presentationScope,
@@ -148,16 +149,38 @@ describe('rankMatches', () => {
 
 describe('selectCredentials', () => {
   const matches = { legal_person: [option('legal_person', 'cred-1')] }
-  const run = (preview: WalletApi2Preview, context: PresentationContext = { challenge: challengeFor(), attempts: [] }) =>
+  const contextFor = (challenge = challengeFor()) => {
+    const recorded: PresentationAttempt[] = []
+    const context: PresentationContext = {
+      challenge,
+      attempts: [],
+      recordAttempt: async (attempt) => void recorded.push(attempt)
+    }
+    return Object.assign(context, { recorded })
+  }
+  const run = (preview: WalletApi2Preview, context: PresentationContext = contextFor()) =>
     presentationScope.run(context, () => selectCredentials(matches, preview, policy))
 
-  it('records the attempt before returning the selection', async () => {
-    const context: PresentationContext = { challenge: challengeFor(), attempts: [] }
+  it('audits and records the attempt before returning the selection', async () => {
+    const context = contextFor()
     const selection = await run(previewFor(), context)
     assert.deepEqual({ ...selection }, { legal_person: ['cred-1'] })
-    assert.deepEqual(context.attempts, [
-      { credentialIds: ['cred-1'], verifier: 'verifier.example.com', holderDid: 'did:web:org.example.com' }
-    ])
+    const attempt = { credentialIds: ['cred-1'], verifier: 'verifier.example.com', holderDid: 'did:web:org.example.com' }
+    assert.deepEqual(context.recorded, [attempt])
+    assert.deepEqual(context.attempts, [attempt])
+  })
+
+  it('selects nothing when the attempt cannot be audited', async () => {
+    const context = contextFor()
+    context.recordAttempt = async () => {
+      throw new Error('audit trail unavailable')
+    }
+    await assert.rejects(run(previewFor(), context), (error: unknown) => {
+      assert.ok(error instanceof CredentialPresentationError)
+      assert.match(error.message, /could not be audited/)
+      return true
+    })
+    assert.deepEqual(context.attempts, [])
   })
 
   it('picks a valid credential of a trusted issuer over the first match', async () => {
@@ -167,23 +190,24 @@ describe('selectCredentials', () => {
         { ...option('legal_person', 'cred-renewed'), issuer: 'did:web:issuer.example.com' }
       ]
     }
-    const context: PresentationContext = { challenge: challengeFor(), attempts: [] }
+    const context = contextFor()
     const selection = await presentationScope.run(context, () => selectCredentials(ranked, previewFor(), policy))
     assert.deepEqual({ ...selection }, { legal_person: ['cred-renewed'] })
     assert.deepEqual(context.attempts[0].credentialIds, ['cred-renewed'])
   })
 
   it('refuses a response_uri off TRUSTED_VERIFIERS, without recording an attempt', async () => {
-    const context: PresentationContext = { challenge: challengeFor(), attempts: [] }
+    const context = contextFor()
     await assert.rejects(run(previewFor({ responseUri: 'https://evil.example.com/verify' }), context), /not a trusted verifier/)
     await assert.rejects(run(previewFor({ responseUri: 'http://verifier.example.com/verify' }), context), /https/)
     await assert.rejects(run(previewFor({ responseUri: undefined }), context), /no response_uri/)
     assert.deepEqual(context.attempts, [])
+    assert.deepEqual(context.recorded, [])
   })
 
   it('reports credentials missing from the key scope', async () => {
     const challenge = challengeFor({ dcql: { credentials: [{ id: 'service_offering', format: 'jwt_vc_json' }] } })
-    await assert.rejects(run(previewFor(), { challenge, attempts: [] }), (error: unknown) => {
+    await assert.rejects(run(previewFor(), contextFor(challenge)), (error: unknown) => {
       assert.ok(error instanceof CredentialPresentationError)
       assert.equal(error.reason, 'no-matching-credential')
       assert.match(error.message, /service_offering/)

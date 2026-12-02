@@ -17,8 +17,11 @@ import { FunctionFragment, getAddress, Interface, type InterfaceAbi, type JsonFr
  *
  * Escrows come in two generations: v2 (`@oceanprotocol/contracts` 3.2, ocean.js 10's ABI,
  * the escrows its address book names), whose `authorize` takes an expiry, and v1 (contracts
- * 2.x, still deployed on Pontus-X). nautilus calls each with its own ABI, so both
- * `authorize` signatures are allowed and decoded by selector.
+ * 2.x, still deployed on Pontus-X). nautilus calls each with its own ABI. Each escrow is
+ * listed under its generation (`escrows` v2, `legacyEscrows` v1), and only that
+ * generation's `authorize` selectors are allowed on it. Every argument of `authorize`,
+ * `authorizeMultiple`, `deposit` and `depositMultiple` is decoded and checked. Retired
+ * escrows (`retiredEscrows`) allow only `withdraw` and revoking (all-zero) authorisations.
  */
 
 export type ContractKind = 'factory' | 'nft' | 'datatoken' | 'fixedRate' | 'dispenser' | 'escrow' | 'paymentToken'
@@ -27,7 +30,15 @@ export interface TxPolicyConfig {
   factory: string
   fixedRateExchanges: string[]
   dispensers: string[]
+  /** Escrow v2 contracts (contracts 3.x, `authorize` with an expiry). */
   escrows: string[]
+  /** Escrow v1 contracts (contracts 2.x) still in use. */
+  legacyEscrows?: string[]
+  /**
+   * Escrows no longer used for compute, of either generation: only `withdraw` and revoking
+   * `authorize` (all limits zero) are allowed, to recover funds and end authorisations.
+   */
+  retiredEscrows?: string[]
   /** ERC20s the wallet pays with. Only `approve` to a recognised spender is allowed. */
   paymentTokens: string[]
   /**
@@ -35,6 +46,22 @@ export interface TxPolicyConfig {
    * and claim funds. Escrow `authorize` to anyone else is refused; empty means no compute.
    */
   escrowPayees?: string[]
+  /**
+   * Largest `maxLockedAmount` an escrow authorisation may grant, per payment token, in the
+   * token's smallest unit. Default: the token's `maxTokenApprovalPerDay` (0 without one).
+   */
+  escrowMaxLockedAmount?: Record<string, string>
+  /** Largest `maxLockSeconds` an authorisation may grant. Default 8 days. */
+  escrowMaxLockSeconds?: number
+  /** Largest `maxLockCounts` (concurrent locks) an authorisation may grant. Default 20. */
+  escrowMaxLockCounts?: number
+  /** Escrow v2: latest `expiryTimestamp`, in seconds from now. Default 9 days. */
+  escrowMaxExpirySeconds?: number
+  /**
+   * Escrow v2: refuse `expiryTimestamp` 0 (never expires). Default false, because nautilus
+   * 2.0.0-beta.4 authorises a payee for the first time with expiry 0.
+   */
+  escrowRequireExpiry?: boolean
   /** Allowed function names per contract kind. */
   functions: Record<ContractKind, string[]>
   /** Native coin value, in wei. */
@@ -46,6 +73,30 @@ export interface TxPolicyConfig {
   maxGasCostPerDay: string
   maxTransactionsPerDay: number
 }
+
+/**
+ * Escrow authorisation limits when the policy sets none, derived from what nautilus
+ * 2.0.0-beta.4 sends (`compute/escrow.js` `planEscrow` / `fundEscrow`):
+ *   - maxLockedAmount = the payee's current locked amount + this job's quoted amount. The
+ *     default cap is the token's daily approval cap, which already bounds what can be
+ *     deposited in a day.
+ *   - maxLockSeconds = the node's `minLockSeconds` = maxJobDuration + queue wait + the node's
+ *     claim timeout (ocean-node default 3600 s). The gateway caps maxJobDurationSeconds at
+ *     7 days, so 8 days leaves a day for the claim timeout and queue wait.
+ *   - maxLockCounts = the payee's current open locks + 1. The gateway starts jobs one at a
+ *     time per wallet, but jobs run concurrently on the node; 20 open locks is ample.
+ *   - expiryTimestamp (v2) = 0 for a first authorisation; an expiring one is moved to
+ *     chain time + minLockSeconds + 120 s, so the expiry cap is the lock cap plus a day.
+ * nautilus keeps a value set higher before (max(current, needed)), so an authorisation made
+ * outside nautilus above these caps makes its next `authorize` fail here.
+ */
+export const DEFAULT_ESCROW_LIMITS = {
+  maxLockSeconds: 8 * 24 * 3600,
+  maxLockCounts: 20,
+  maxExpirySeconds: 9 * 24 * 3600
+}
+
+export type EscrowGeneration = 'v1' | 'v2' | 'retired'
 
 export const DEFAULT_FUNCTIONS: Record<ContractKind, string[]> = {
   factory: [
@@ -100,6 +151,9 @@ export const ESCROW_V1_ABI = [
   { type: 'function', name: 'authorize', stateMutability: 'nonpayable', inputs: V1_AUTHORIZE, outputs: [] },
   { type: 'function', name: 'authorizeMultiple', stateMutability: 'nonpayable', inputs: V1_AUTHORIZE.map(array), outputs: [] }
 ]
+/** Selectors of Escrow v1's `authorize` and `authorizeMultiple`; v2's differ (extra expiry). */
+const V1_AUTHORIZE_SELECTORS = new Set<string>()
+new Interface(ESCROW_V1_ABI).forEachFunction((fragment) => V1_AUTHORIZE_SELECTORS.add(fragment.selector))
 
 function loadInterface(kind: ContractKind): Interface {
   const abi: unknown[] = kind === 'escrow' ? [...ESCROW_V1_ABI] : []
@@ -127,6 +181,8 @@ export interface CompiledPolicy {
   /** Allowed selector -> function name, per kind. */
   selectors: Record<ContractKind, Map<string, string>>
   fixed: Map<string, ContractKind>
+  /** Escrow address -> generation, which decides the `authorize` selectors allowed on it. */
+  escrowGenerations: Map<string, EscrowGeneration>
 }
 
 export function compilePolicy(config: TxPolicyConfig): CompiledPolicy {
@@ -154,10 +210,30 @@ export function compilePolicy(config: TxPolicyConfig): CompiledPolicy {
   add(config.factory, 'factory')
   config.fixedRateExchanges.forEach((a) => add(a, 'fixedRate'))
   config.dispensers.forEach((a) => add(a, 'dispenser'))
-  config.escrows.forEach((a) => add(a, 'escrow'))
   config.paymentTokens.forEach((a) => add(a, 'paymentToken'))
 
-  return { config, interfaces, selectors, fixed }
+  const escrowGenerations = new Map<string, EscrowGeneration>()
+  const listed = (generation: EscrowGeneration, addresses: string[] = []) => {
+    for (const raw of addresses) {
+      const escrow = getAddress(raw)
+      const previous = escrowGenerations.get(escrow)
+      if (previous && previous !== generation)
+        throw new Error(`policy: escrow ${escrow} is listed as both ${previous} and ${generation} (escrows: v2, legacyEscrows: v1)`)
+      escrowGenerations.set(escrow, generation)
+      add(escrow, 'escrow')
+    }
+  }
+  listed('v2', config.escrows)
+  listed('v1', config.legacyEscrows)
+  // An escrow in use is not retired, whatever the defaults say.
+  for (const raw of config.retiredEscrows ?? []) {
+    const escrow = getAddress(raw)
+    if (escrowGenerations.has(escrow)) continue
+    escrowGenerations.set(escrow, 'retired')
+    add(escrow, 'escrow')
+  }
+
+  return { config, interfaces, selectors, fixed, escrowGenerations }
 }
 
 /** On-chain lookups the policy needs. */
@@ -223,7 +299,8 @@ export async function evaluateTransaction(
   policy: CompiledPolicy,
   tx: ProposedTx,
   chain: ChainView,
-  state: SpendState
+  state: SpendState,
+  now = new Date()
 ): Promise<PolicyDecision> {
   const { config } = policy
   const value = tx.value ?? 0n
@@ -274,22 +351,117 @@ export async function evaluateTransaction(
     }
   }
 
-  if (kind === 'escrow' && (fn === 'authorize' || fn === 'authorizeMultiple')) {
-    let payees: string[]
-    try {
-      // By selector: v1 and v2 share the name, and the payee is the second argument of both.
-      const decoded = policy.interfaces.escrow.decodeFunctionData(selector, data)
-      const raw = decoded[1] as string | string[]
-      payees = (Array.isArray(raw) ? raw : [raw]).map((payee) => getAddress(payee))
-    } catch {
-      return deny(`malformed ${fn} call`)
-    }
-    const allowed = new Set((config.escrowPayees ?? []).map((payee) => getAddress(payee)))
-    const stranger = payees.find((payee) => !allowed.has(payee))
-    if (stranger) return deny(`escrow payee ${stranger} is not in escrowPayees`)
+  if (kind === 'escrow') {
+    const refusal = checkEscrowCall(policy, to, selector, fn, data, now)
+    if (refusal) return deny(refusal)
   }
 
   return { allowed: true, kind, fn, book }
+}
+
+/** One authorisation of `authorize` or an element of `authorizeMultiple`. */
+interface EscrowGrant {
+  token: string
+  payee: string
+  maxLockedAmount: bigint
+  maxLockSeconds: bigint
+  maxLockCounts: bigint
+  /** v2 only. */
+  expiryTimestamp?: bigint
+}
+
+const sameAddress = (list: string[] | undefined, address: string) =>
+  (list ?? []).some((entry) => getAddress(entry) === address)
+
+/** A per-token value from a map keyed by address, in any letter case. */
+function perToken(map: Record<string, string> | undefined, token: string): string | undefined {
+  for (const [key, value] of Object.entries(map ?? {})) if (getAddress(key) === token) return value
+  return undefined
+}
+
+/** Decodes `authorize` / `authorizeMultiple` (v1 or v2, by selector) into grants. */
+function decodeGrants(policy: CompiledPolicy, selector: string, data: string): EscrowGrant[] {
+  const decoded = policy.interfaces.escrow.decodeFunctionData(selector, data)
+  const fields = Array.from(decoded) as unknown[]
+  const multiple = Array.isArray(fields[0])
+  const columns = fields.map((field) => (multiple ? Array.from(field as unknown[]) : [field]))
+  const count = columns[0].length
+  if (columns.some((column) => column.length !== count)) throw new Error('array lengths differ')
+  return Array.from({ length: count }, (_, i) => ({
+    token: getAddress(columns[0][i] as string),
+    payee: getAddress(columns[1][i] as string),
+    maxLockedAmount: BigInt(columns[2][i] as bigint),
+    maxLockSeconds: BigInt(columns[3][i] as bigint),
+    maxLockCounts: BigInt(columns[4][i] as bigint),
+    ...(columns.length > 5 ? { expiryTimestamp: BigInt(columns[5][i] as bigint) } : {})
+  }))
+}
+
+/** All limits zero: the payee can lock nothing. Revoking is always safe. */
+const isRevocation = (grant: EscrowGrant) => grant.maxLockedAmount === 0n && grant.maxLockSeconds === 0n && grant.maxLockCounts === 0n
+
+function checkGrant(config: TxPolicyConfig, grant: EscrowGrant, now: Date): string | undefined {
+  if (isRevocation(grant)) return undefined
+  if (!sameAddress(config.paymentTokens, grant.token)) return `escrow token ${grant.token} is not in paymentTokens`
+  if (!sameAddress(config.escrowPayees, grant.payee)) return `escrow payee ${grant.payee} is not in escrowPayees`
+  const amountCap = perToken(config.escrowMaxLockedAmount, grant.token) ?? perToken(config.maxTokenApprovalPerDay, grant.token) ?? '0'
+  if (grant.maxLockedAmount > BigInt(amountCap))
+    return `escrow maxLockedAmount ${grant.maxLockedAmount} exceeds the cap of ${amountCap} for token ${grant.token}`
+  const secondsCap = config.escrowMaxLockSeconds ?? DEFAULT_ESCROW_LIMITS.maxLockSeconds
+  if (grant.maxLockSeconds > BigInt(secondsCap)) return `escrow maxLockSeconds ${grant.maxLockSeconds} exceeds the cap of ${secondsCap}`
+  const countCap = config.escrowMaxLockCounts ?? DEFAULT_ESCROW_LIMITS.maxLockCounts
+  if (grant.maxLockCounts > BigInt(countCap)) return `escrow maxLockCounts ${grant.maxLockCounts} exceeds the cap of ${countCap}`
+  if (grant.expiryTimestamp !== undefined) {
+    if (grant.expiryTimestamp === 0n) {
+      if (config.escrowRequireExpiry) return 'escrow authorisation without expiry (expiryTimestamp 0) is not allowed'
+    } else {
+      const latest = BigInt(Math.floor(now.getTime() / 1000) + (config.escrowMaxExpirySeconds ?? DEFAULT_ESCROW_LIMITS.maxExpirySeconds))
+      if (grant.expiryTimestamp > latest) return `escrow expiryTimestamp ${grant.expiryTimestamp} is later than ${latest}`
+    }
+  }
+  return undefined
+}
+
+/** Argument checks for an escrow call; the reason to refuse it, if any. */
+function checkEscrowCall(policy: CompiledPolicy, escrow: string, selector: string, fn: string, data: string, now: Date): string | undefined {
+  const { config } = policy
+  const generation = policy.escrowGenerations.get(escrow)
+
+  if (fn === 'authorize' || fn === 'authorizeMultiple') {
+    const v1 = V1_AUTHORIZE_SELECTORS.has(selector)
+    if (generation === 'v1' && !v1) return `escrow ${escrow} is Escrow v1: the v2 ${fn} is not allowed on it`
+    if (generation === 'v2' && v1) return `escrow ${escrow} is Escrow v2: the v1 ${fn} is not allowed on it`
+    let grants: EscrowGrant[]
+    try {
+      grants = decodeGrants(policy, selector, data)
+    } catch {
+      return `malformed ${fn} call`
+    }
+    if (generation === 'retired') {
+      if (!grants.every(isRevocation)) return `escrow ${escrow} is retired: only revoking authorisations (all limits 0) are allowed`
+      return undefined
+    }
+    for (const grant of grants) {
+      const refusal = checkGrant(config, grant, now)
+      if (refusal) return refusal
+    }
+    return undefined
+  }
+
+  if (generation === 'retired' && fn !== 'withdraw') return `escrow ${escrow} is retired: only withdraw and revoking authorize are allowed`
+
+  if (fn === 'deposit' || fn === 'depositMultiple') {
+    let tokens: string[]
+    try {
+      const raw = policy.interfaces.escrow.decodeFunctionData(selector, data)[0] as string | string[]
+      tokens = (typeof raw === 'string' ? [raw] : Array.from(raw)).map((token) => getAddress(token))
+    } catch {
+      return `malformed ${fn} call`
+    }
+    const stranger = tokens.find((token) => !sameAddress(config.paymentTokens, token))
+    if (stranger) return `escrow deposit token ${stranger} is not in paymentTokens`
+  }
+  return undefined
 }
 
 /** Books an allowed, sent transaction. Resets the counters on a new UTC day. */

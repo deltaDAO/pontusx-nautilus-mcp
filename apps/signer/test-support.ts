@@ -24,7 +24,9 @@ export const ADDR = {
   ocean: addr('5'),
   nft: addr('6'),
   datatoken: addr('7'),
-  stranger: addr('8')
+  stranger: addr('8'),
+  legacyEscrow: addr('9'),
+  retiredEscrow: addr('a')
 }
 
 export function testPolicyConfig(overrides: Partial<TxPolicyConfig> = {}): TxPolicyConfig {
@@ -33,6 +35,8 @@ export function testPolicyConfig(overrides: Partial<TxPolicyConfig> = {}): TxPol
     fixedRateExchanges: [ADDR.fre],
     dispensers: [ADDR.dispenser],
     escrows: [ADDR.escrow],
+    legacyEscrows: [ADDR.legacyEscrow],
+    retiredEscrows: [ADDR.retiredEscrow],
     paymentTokens: [ADDR.ocean],
     functions: DEFAULT_FUNCTIONS,
     maxNativeValuePerTx: '100',

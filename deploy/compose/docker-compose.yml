@@ -205,6 +205,8 @@ services:
       BAO_TOKEN_FILE: /run/bao/token
       BAO_SECP_MOUNT: secp
       POLICY_FILE: /etc/nautilus/policy.json
+      # The gateway's escrow: the only one the signer lets the wallet fund and authorise.
+      ESCROW_ADDRESS: ${ESCROW_ADDRESS:-}
     volumes:
       - ./secrets/rpc_url:/run/secrets/rpc_url:ro
       - ./secrets/signer_local_private_key:/run/secrets/signer_local_private_key:ro

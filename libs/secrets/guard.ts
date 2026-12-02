@@ -6,8 +6,8 @@
  *   - exact values this process resolved or created (secret values, share passwords,
  *     tokens), registered with `SecretRegistry.register`;
  *   - things that look like credentials whatever their origin: JWT/JWS, wallet access keys
- *     and tokens (`pxk_`, `pxt_`), `Bearer`/`DPoP`/`Basic` values, credentials in URLs,
- *     signature and token query parameters, PEM private keys.
+ *     and tokens (`pxk_`, `pxt_`, also base64-encoded), `Bearer`/`DPoP`/`Basic` values,
+ *     credentials in URLs, signature and token query parameters, PEM private keys.
  *
  * Shapes are deliberately broad: a false positive costs a redacted string in a tool
  * result, a false negative leaks a secret to a model.
@@ -20,8 +20,9 @@ const PATTERNS: Array<[RegExp, string | ((...m: string[]) => string)]> = [
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, REDACTED],
   // JWT / JWS / JWE compact serialisations (base64url segments starting with a JSON header)
   [/\beyJ[A-Za-z0-9_-]{4,}(?:\.[A-Za-z0-9_-]*){2,4}/g, REDACTED],
-  // Wallet access keys and access tokens (wallet UI access keys), in any letter case
-  [/\bpx[kt]_[A-Za-z0-9_-]{8,}/gi, REDACTED],
+  // Wallet access keys and access tokens (wallet UI access keys), in any letter case, also
+  // right after a word character (`xpxk_...`, `_pxk_...`)
+  [/px[kt]_[A-Za-z0-9_-]{8,}/gi, REDACTED],
   // Authorization header values. `Bearer` and `DPoP` in any case. `Basic` and `Token` only as
   // capitalised schemes with a credential-shaped value (12+ characters with a digit or
   // symbol, not a 0x address or hash): prose such as "payment token 0x1B08…" or "Basic
@@ -45,24 +46,68 @@ const PATTERNS: Array<[RegExp, string | ((...m: string[]) => string)]> = [
   ]
 ]
 
+/** The access key shape, matched in decoded base64 (`decodedKeys`). */
+const KEY_SHAPE = /px[kt]_[A-Za-z0-9_-]{8,}/gi
+/** A run of base64 or base64url characters long enough to hold `pxk_` and 8 more (12 bytes). */
+const BASE64_RUN = /[A-Za-z0-9+/_-]{16,}/g
+
+/**
+ * Redacts the base64 / base64url form of a wallet access key or token. The characters that
+ * encode `pxk_` depend on where the key starts within a 3-byte group, so instead of matching
+ * them, every long base64 run is decoded at each of the four character offsets and the
+ * decoded bytes are matched against the key shape. Only the characters that encode a match
+ * are replaced. Random data matches with negligible probability (4 fixed bytes and 8 more
+ * from a 64-character set).
+ */
+function redactEncodedKeys(text: string): { text: string; count: number } {
+  let count = 0
+  const out = text.replace(BASE64_RUN, (run) => {
+    const ranges: Array<[number, number]> = []
+    for (let offset = 0; offset < 4; offset++) {
+      const bytes = Buffer.from(run.slice(offset), 'base64').toString('latin1')
+      for (const match of bytes.matchAll(KEY_SHAPE)) {
+        const first = match.index
+        const last = first + match[0].length - 1
+        ranges.push([offset + Math.floor(first / 3) * 4, Math.min(run.length, offset + (Math.floor(last / 3) + 1) * 4)])
+      }
+    }
+    if (!ranges.length) return run
+    ranges.sort((a, b) => a[0] - b[0])
+    let result = ''
+    let at = 0
+    for (const [start, end] of ranges) {
+      if (end <= at) continue
+      if (start >= at) {
+        result += run.slice(at, start) + REDACTED
+        count++
+      }
+      at = end
+    }
+    return result + run.slice(at)
+  })
+  return { text: out, count }
+}
+
 const MIN_REGISTERED_LENGTH = 6
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000
 
 /**
  * Values this process must never return. Kept in memory only, for `ttlMs` after the last
- * registration, so a value the gateway handled once cannot slip into a later result.
+ * registration, so a value the gateway handled once cannot slip into a later result. A value
+ * registered as `permanent` (a credential from the configuration, registered once at start)
+ * never expires.
  */
 export class SecretRegistry {
   private readonly values = new Map<string, number>()
 
   constructor(private readonly ttlMs = DEFAULT_TTL_MS) {}
 
-  register(value: string | undefined | null): void {
+  register(value: string | undefined | null, options: { permanent?: boolean } = {}): void {
     if (!value || value.length < MIN_REGISTERED_LENGTH) return
-    this.values.set(value, Date.now() + this.ttlMs)
-    // Common encodings of the same value.
-    this.values.set(encodeURIComponent(value), Date.now() + this.ttlMs)
-    this.values.set(Buffer.from(value).toString('base64'), Date.now() + this.ttlMs)
+    const expires = options.permanent ? Number.POSITIVE_INFINITY : Date.now() + this.ttlMs
+    // The value and common encodings of it. A later registration never shortens an expiry.
+    for (const form of [value, encodeURIComponent(value), Buffer.from(value).toString('base64')])
+      this.values.set(form, Math.max(expires, this.values.get(form) ?? 0))
   }
 
   /** Registered values, longest first, so a value containing another is replaced whole. */
@@ -80,6 +125,9 @@ export class SecretRegistry {
       count += out.split(value).length - 1
       out = out.split(value).join(REDACTED)
     }
+    const encoded = redactEncodedKeys(out)
+    out = encoded.text
+    count += encoded.count
     for (const [pattern, replacement] of PATTERNS) {
       out = out.replace(pattern, (...match: string[]) => {
         count++

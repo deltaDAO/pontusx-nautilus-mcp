@@ -49,8 +49,8 @@ export const gatewayConfigSchema = z
     OCEAN_NODE_URL: url,
     /**
      * The escrow contract paid compute funds, when the node quotes one other than the chain's
-     * default in ocean.js 10 (e.g. a pontusx-node still on Escrow v1 on OP Sepolia). The
-     * signer must allow it too: its OP Sepolia defaults include the v1 escrows.
+     * default in ocean.js 10 (e.g. a pontusx-node still on Escrow v1 on OP Sepolia). Give the
+     * signer the same ESCROW_ADDRESS, so it allows that escrow only.
      */
     ESCROW_ADDRESS: address.optional(),
     /** Nodes the gateway may publish to and present credentials for. Defaults to OCEAN_NODE_URL. */
@@ -245,6 +245,12 @@ export const signerConfigSchema = z
     LOCAL_PRIVATE_KEY: z.string().optional(),
     /** JSON file with the transaction policy; defaults are derived from the Ocean ABIs. */
     POLICY_FILE: z.string().optional(),
+    /**
+     * The escrow paid compute uses, as the gateway's ESCROW_ADDRESS. When set, it is the only
+     * escrow the wallet may fund and authorise; the chain's other known escrows allow only
+     * withdraw and revoking authorisations. Empty: every escrow of the chain in use.
+     */
+    ESCROW_ADDRESS: address.optional(),
     TLS_CERT: z.string().optional(),
     TLS_KEY: z.string().optional(),
     /** CA that issued the gateway's client certificate; enables mandatory mTLS. */

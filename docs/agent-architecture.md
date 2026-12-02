@@ -148,7 +148,7 @@ Each rule and how it is enforced:
 | Secrets are entered by a human, outside the agent | URL-mode elicitation to the gateway's secret page. No tool takes a secret value as an argument: tool input schemas reject fields that look like secrets, and `headers` values must be `{ secretRef }` |
 | Secrets are resolved only where they are used | `SecretResolver` runs only in the queue worker, right before nautilus encrypts the file object through the node |
 | Nothing secret is returned | `list_secrets` returns metadata only (id, purpose, allowed origins, created). `access_asset` delivers into Nextcloud and returns a path, never the signed URL. `list_credentials` returns the credential ids in the access key's scope, never a credential. Share passwords, node JWTs, the access key and its tokens never leave their module (nautilus holds the key and the tokens) |
-| A safety net for anything missed | **Output guard** on every tool result and error. It redacts (a) every secret value resolved or created in that process (the values are kept only in process memory, for 24 h, so they can be matched), (b) JWT/JWS patterns, (c) `Authorization`/`Bearer`/`DPoP`/`Basic` values and wallet access keys and tokens (`pxk_`, `pxt_`), (d) credentials inside URLs (`user:pass@`, `signature=`, `token=`). Each redaction is audited as an event |
+| A safety net for anything missed | **Output guard** on every tool result and error. It redacts (a) every secret value resolved or created in that process (the values are kept only in process memory, for 24 h, so they can be matched; credentials from the configuration, such as an inline `PONTUSX_ACCESS_KEY`, for the life of the process), (b) JWT/JWS patterns, (c) `Authorization`/`Bearer`/`DPoP`/`Basic` values and wallet access keys and tokens (`pxk_`, `pxt_`, also inside a word and base64-encoded), (d) credentials inside URLs (`user:pass@`, `signature=`, `token=`). Each redaction is audited as an event |
 | Logs and the audit trail never hold secrets | pino redaction paths plus the same guard on audit args; nautilus's redacting logger; `NAUTILUS_DEBUG` off |
 | Tested | The G2 suite plants canary secrets and fails if any tool result, error, job result, audit query or log line contains one |
 
@@ -318,13 +318,17 @@ and a CSRF token, and loads no third-party JavaScript.
 - Presenting:
   - Happens only when the asset's node is on `TRUSTED_NODES`, and the request's
     `request_uri`, the verifier host the node announces and the `response_uri` are on
-    `TRUSTED_VERIFIERS`. nautilus also checks the request against the node's announced
-    verifier, its DCQL queries and `transaction_data`.
+    `TRUSTED_VERIFIERS`, host and port (an entry without port means 443; `host:*` allows
+    any port). A request that repeats a parameter is refused. nautilus also checks the
+    request against the node's announced verifier, its DCQL queries and `transaction_data`.
   - Only credentials in the key's scope can be presented. nautilus's default choice picks
     the first match that satisfies each requirement, after the gateway ranks the matches:
     valid now before expired or not yet valid, then issuers on `GAIAX_TRUSTED_ISSUERS`
     before others. Nothing is dropped; the verifier checks expiry and issuer.
-  - Every presentation and refusal is audited with the credential ids and the verifier.
+  - Every presentation and refusal is audited with the credential ids and the verifier. The
+    attempt is audited (`requested`) before the wallet submits; if that write fails, the
+    wallet declines and nothing is sent. The outcome (`succeeded`, `failed`, `denied`)
+    follows.
 - The `gaiaX` publish preset writes an `SSIpolicyV2` entry: each `GAIAX_CREDENTIAL_TYPES`
   type as a `jwt_vc_json` DCQL query with `allowed_issuer` = `GAIAX_TRUSTED_ISSUERS`, the
   VC policies `signature`, `expiration`, `not_before`, no consumer binding, and a mandatory
@@ -477,7 +481,7 @@ Compensating controls:
 - KMS auto-unseal, or Shamir 3-of-5 with shares held offline by different people.
 - The root token revoked after setup.
 - Kubernetes auth for the signer, with a policy allowing only `sign` on its own key (`keys/<address>/sign`). Our plugin has no import or export API at all; generation, listing and deletion are explicitly denied.
-- Escrow `authorize` only to configured payees (`escrowPayees`, the providers of trusted compute nodes).
+- Escrow `authorize` only to configured payees (`escrowPayees`, the providers of trusted compute nodes), in a payment token, within caps on locked amount, lock time, lock count and (v2) expiry, and only with the escrow generation's own selector. With `ESCROW_ADDRESS` set, only that escrow can be funded and authorised; the others, and the contracts 2.10.0 escrows replaced in 3.2, allow only `withdraw` and revoking.
 - The key generated inside the plugin.
 - A dedicated, hardened host.
 - Audit devices.

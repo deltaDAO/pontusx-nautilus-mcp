@@ -39,6 +39,11 @@ export interface PresentationAttempt {
 export interface PresentationContext {
   challenge: CredentialChallenge
   attempts: PresentationAttempt[]
+  /**
+   * Writes the audit row of an attempt. `selectCredentials` awaits it before it returns the
+   * selection; if it throws, nothing is submitted.
+   */
+  recordAttempt: (attempt: PresentationAttempt) => Promise<void>
 }
 
 /**
@@ -177,9 +182,9 @@ export function rankMatches(
  * The `onSelectCredentials` of the gateway's provider. After nautilus's own checks of the
  * preview, it requires the `response_uri` (where the credentials are posted) to be on
  * `TRUSTED_VERIFIERS`, takes nautilus's default choice over the ranked matches
- * (`rankMatches`) and records the attempt in the
- * current `presentationScope` before anything is submitted. Throwing makes nautilus decline
- * the request at the wallet.
+ * (`rankMatches`) and audits the attempt (`recordAttempt` of the current
+ * `presentationScope`) before anything is submitted. Throwing makes nautilus decline the
+ * request at the wallet, so a presentation that cannot be audited is not made.
  */
 export async function selectCredentials(
   matches: Record<string, WalletApi2CredentialOption[]>,
@@ -201,11 +206,18 @@ export async function selectCredentials(
       'no-matching-credential'
     )
 
-  context.attempts.push({
+  const attempt: PresentationAttempt = {
     credentialIds: Object.values(chosen.selection).flat(),
     verifier: destination.host,
     holderDid: preview.holder?.did
-  })
+  }
+  try {
+    await context.recordAttempt(attempt)
+  } catch {
+    // The recorder logs why.
+    deny('The presentation could not be audited, so nothing was presented.')
+  }
+  context.attempts.push(attempt)
   return chosen.selection
 }
 

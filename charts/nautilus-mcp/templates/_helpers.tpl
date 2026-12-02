@@ -314,13 +314,72 @@ seccompProfile:
 
 {{/* ---------- NetworkPolicy peers ---------- */}}
 
-{{/* Renders `- ipBlock/namespaceSelector/podSelector` peers from {cidrs, except, namespaceSelector, podSelector}. */}}
+{{/*
+How an `except` entry relates to a `cidr` (dict "cidr" "except"): "inside" (a strict
+subset, the only case Kubernetes accepts), "disjoint" (excludes nothing, safe to drop),
+"covers" (the except contains the whole cidr) or "unknown" (IPv6 other than ::/0).
+IPv4: both addresses as 32-bit numbers; they share a network when they agree in the
+shorter prefix's leading bits, i.e. floor(addr / 2^(32-shorter)) is equal.
+*/}}
+{{- define "nautilus-mcp.cidrRelation" -}}
+{{- $c := .cidr | toString -}}
+{{- $e := .except | toString -}}
+{{- $c6 := contains ":" $c -}}
+{{- $e6 := contains ":" $e -}}
+{{- if ne $c6 $e6 -}}
+disjoint
+{{- else if $c6 -}}
+{{- if and (eq $c "::/0") (ne $e "::/0") }}inside{{ else }}unknown{{ end -}}
+{{- else -}}
+{{- $re := `^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}/[0-9]{1,2}$` -}}
+{{- if not (regexMatch $re $c) }}{{ fail (printf "networkPolicy: cidr %q is not an IPv4 CIDR" $c) }}{{ end -}}
+{{- if not (regexMatch $re $e) }}{{ fail (printf "networkPolicy: except %q is not an IPv4 CIDR" $e) }}{{ end -}}
+{{- $cp := splitList "/" $c -}}
+{{- $ep := splitList "/" $e -}}
+{{- $cLen := index $cp 1 | atoi | int64 -}}
+{{- $eLen := index $ep 1 | atoi | int64 -}}
+{{- $cNum := 0 | int64 -}}
+{{- range splitList "." (index $cp 0) }}{{ $cNum = add (mul $cNum 256) (atoi .) | int64 }}{{ end -}}
+{{- $eNum := 0 | int64 -}}
+{{- range splitList "." (index $ep 0) }}{{ $eNum = add (mul $eNum 256) (atoi .) | int64 }}{{ end -}}
+{{- $short := $cLen -}}
+{{- if lt $eLen $cLen }}{{ $short = $eLen }}{{ end -}}
+{{- $block := 1 | int64 -}}
+{{- range until (sub 32 $short | int) }}{{ $block = mul $block 2 | int64 }}{{ end -}}
+{{- if ne (div $cNum $block) (div $eNum $block) -}}
+disjoint
+{{- else if gt $eLen $cLen -}}
+inside
+{{- else -}}
+covers
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Renders `- ipBlock/namespaceSelector/podSelector` peers from {cidrs, except, namespaceSelector, podSelector}.
+Under each cidr only the except entries inside it are emitted; Kubernetes rejects any
+other. An except entry outside the cidr excluded nothing and is dropped. A cidr that an
+except entry fully covers fails the render, since dropping the entry would open a range
+the except list is meant to block.
+*/}}
 {{- define "nautilus-mcp.peers" -}}
 {{- $p := . -}}
-{{- range $p.cidrs }}
+{{- range $cidr := $p.cidrs }}
+{{- $keep := list }}
+{{- range $ex := $p.except }}
+{{- $rel := include "nautilus-mcp.cidrRelation" (dict "cidr" $cidr "except" $ex) }}
+{{- if eq $rel "inside" }}
+{{- $keep = append $keep $ex }}
+{{- else if eq $rel "covers" }}
+{{- fail (printf "networkPolicy: cidr %s lies inside the excluded range %s. Remove one of them; a private destination needs its own peer (e.g. extraGatewayEgress)" $cidr $ex) }}
+{{- else if eq $rel "unknown" }}
+{{- fail (printf "networkPolicy: cannot check except %s against IPv6 cidr %s; only ::/0 takes IPv6 except entries" $ex $cidr) }}
+{{- end }}
+{{- end }}
 - ipBlock:
-    cidr: {{ . }}
-    {{- with $p.except }}
+    cidr: {{ $cidr }}
+    {{- with $keep }}
     except:
       {{- toYaml . | nindent 6 }}
     {{- end }}

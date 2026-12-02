@@ -107,6 +107,13 @@ describe('signer config', () => {
     invalid(() => loadConfig(signerConfigSchema, signerEnv({ WALLET_ADDRESS: undefined })), 'WALLET_ADDRESS')
     invalid(() => loadConfig(signerConfigSchema, signerEnv({ WALLET_ADDRESS: '0x1234' })), 'WALLET_ADDRESS')
   })
+
+  it('takes an optional ESCROW_ADDRESS; empty counts as unset', () => {
+    const escrow = '0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02'
+    assert.equal(loadConfig(signerConfigSchema, signerEnv({ ESCROW_ADDRESS: escrow })).ESCROW_ADDRESS, escrow)
+    assert.equal(loadConfig(signerConfigSchema, signerEnv({ ESCROW_ADDRESS: '' })).ESCROW_ADDRESS, undefined)
+    invalid(() => loadConfig(signerConfigSchema, signerEnv({ ESCROW_ADDRESS: 'escrow' })), 'ESCROW_ADDRESS')
+  })
 })
 
 describe('access key', () => {

@@ -635,6 +635,11 @@
               "description": "Wallet address generated in the key ceremony",
               "pattern": "^$|^0x[0-9a-fA-F]{40}$"
             },
+            "ESCROW_ADDRESS": {
+              "type": "string",
+              "pattern": "^$|^0x[0-9a-fA-F]{40}$",
+              "description": "The only escrow the wallet may fund and authorise; empty: gateway.config.ESCROW_ADDRESS, or every escrow of the chain in use when that is empty too"
+            },
             "RECEIPT_TIMEOUT_SECONDS": {
               "type": "string",
               "pattern": "^$|^[0-9]+$"

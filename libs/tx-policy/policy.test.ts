@@ -188,62 +188,253 @@ describe('spend state', () => {
   })
 })
 
-describe('escrow payees', () => {
+describe('escrow authorisations', () => {
   const node = ADDR.dispenser
   const V1 = 'authorize(address,address,uint256,uint256,uint256)'
   const V2 = 'authorize(address,address,uint256,uint256,uint256,uint256)'
-  const authorize = (payee: string) => calldata(policy, 'escrow', V2, [ADDR.ocean, payee, 100n, 3600n, 1n, 0n])
-  const run = (config: ReturnType<typeof testPolicy>, data: string) =>
-    evaluateTransaction(config, { to: ADDR.escrow, data, maxGasCost: gas }, fakeChain, emptySpendState())
+  const V1_MULTI = 'authorizeMultiple(address[],address[],uint256[],uint256[],uint256[])'
+  const V2_MULTI = 'authorizeMultiple(address[],address[],uint256[],uint256[],uint256[],uint256[])'
+  const now = new Date('2026-12-02T12:00:00Z')
+  const nowSeconds = BigInt(Math.floor(now.getTime() / 1000))
+  const withPayee = testPolicy({ escrowPayees: [node] })
 
-  it('refuses authorize when no payee is configured', async () => {
-    assertDenied(await evaluate({ to: ADDR.escrow, data: authorize(node) }), /not in escrowPayees/)
+  interface Grant {
+    token?: string
+    payee?: string
+    amount?: bigint
+    seconds?: bigint
+    counts?: bigint
+    expiry?: bigint
+  }
+  // What nautilus 2.0.0-beta.4 sends for a first job: the quoted amount, the node's
+  // minLockSeconds (1 h job + 1 h claim timeout), one lock, and expiry 0 on v2.
+  const nautilusJob: Required<Grant> = { token: ADDR.ocean, payee: node, amount: 100n, seconds: 7200n, counts: 1n, expiry: 0n }
+  const args = (g: Grant, version: 1 | 2) => {
+    const full = { ...nautilusJob, ...g }
+    const list: unknown[] = [full.token, full.payee, full.amount, full.seconds, full.counts]
+    if (version === 2) list.push(full.expiry)
+    return list
+  }
+  const single = (version: 1 | 2, g: Grant = {}, policy = withPayee) => calldata(policy, 'escrow', version === 1 ? V1 : V2, args(g, version))
+  const multiple = (version: 1 | 2, grants: Grant[], policy = withPayee) => {
+    const rows = grants.map((g) => args(g, version))
+    const columns = rows[0].map((_, i) => rows.map((row) => row[i]))
+    return calldata(policy, 'escrow', version === 1 ? V1_MULTI : V2_MULTI, columns)
+  }
+  const run = (data: string, to: string, policy = withPayee) =>
+    evaluateTransaction(policy, { to, data, maxGasCost: gas }, fakeChain, emptySpendState(), now)
+  const on = (version: 1 | 2) => (version === 1 ? ADDR.legacyEscrow : ADDR.escrow)
+  const allowed = async (data: string, to: string, policy = withPayee) => {
+    const decision = await run(data, to, policy)
+    assert.equal(decision.allowed, true, decision.allowed ? '' : decision.reason)
+  }
+
+  it('allows a nautilus-shaped authorize on v1 and v2', async () => {
+    await allowed(single(1), ADDR.legacyEscrow)
+    await allowed(single(2), ADDR.escrow)
+    // A renewal: more locks open, an expiring v2 grant moved to now + lock time + 120 s.
+    await allowed(single(1, { amount: 1000n, counts: 5n }), ADDR.legacyEscrow)
+    await allowed(single(2, { expiry: nowSeconds + 7200n + 120n }), ADDR.escrow)
+    // The longest job the gateway allows (7 days) plus the node's 1 h claim timeout.
+    await allowed(single(2, { seconds: 7n * 24n * 3600n + 3600n }), ADDR.escrow)
   })
 
-  it('allows a configured payee and refuses any other', async () => {
-    const withPayee = testPolicy({ escrowPayees: [node] })
-    assert.equal((await run(withPayee, authorize(node))).allowed, true)
-    assertDenied(await run(withPayee, authorize(ADDR.stranger)), /not in escrowPayees/)
+  it('refuses authorize when no payee is configured, and any other payee', async () => {
+    assertDenied(await run(single(2, {}, policy), ADDR.escrow, policy), /not in escrowPayees/)
+    assertDenied(await run(single(2, { payee: ADDR.stranger }), ADDR.escrow), /not in escrowPayees/)
+    assertDenied(await run(single(1, { payee: ADDR.stranger }), ADDR.legacyEscrow), /not in escrowPayees/)
   })
 
-  it('checks the payee of an Escrow v1 authorize (contracts 2.x, Pontus-X)', async () => {
-    const withPayee = testPolicy({ escrowPayees: [node] })
-    const v1 = (payee: string) => calldata(withPayee, 'escrow', V1, [ADDR.ocean, payee, 100n, 3600n, 1n])
-    assert.notEqual(v1(node).slice(0, 10), authorize(node).slice(0, 10))
-    const allowed = await run(withPayee, v1(node))
-    assert.equal(allowed.allowed, true)
-    if (allowed.allowed) assert.equal(allowed.fn, 'authorize')
-    assertDenied(await run(withPayee, v1(ADDR.stranger)), /not in escrowPayees/)
+  for (const version of [1, 2] as const) {
+    describe(`Escrow v${version}`, () => {
+      it('refuses a token that is not a payment token', async () => {
+        assertDenied(await run(single(version, { token: ADDR.stranger }), on(version)), /token .* is not in paymentTokens/)
+      })
+
+      it('caps maxLockedAmount per token (default: the daily approval cap)', async () => {
+        await allowed(single(version, { amount: 1000n }), on(version))
+        assertDenied(await run(single(version, { amount: 1001n }), on(version)), /maxLockedAmount 1001 exceeds the cap of 1000/)
+        assertDenied(await run(single(version, { amount: 2n ** 256n - 1n }), on(version)), /maxLockedAmount/)
+        const tight = testPolicy({ escrowPayees: [node], escrowMaxLockedAmount: { [ADDR.ocean.toLowerCase()]: '50' } })
+        assertDenied(await run(single(version, {}, tight), on(version), tight), /exceeds the cap of 50/)
+        const uncapped = testPolicy({ escrowPayees: [node], maxTokenApprovalPerDay: {} })
+        assertDenied(await run(single(version, {}, uncapped), on(version), uncapped), /exceeds the cap of 0/)
+      })
+
+      it('caps maxLockSeconds and maxLockCounts', async () => {
+        assertDenied(await run(single(version, { seconds: 8n * 24n * 3600n + 1n }), on(version)), /maxLockSeconds .* exceeds/)
+        assertDenied(await run(single(version, { counts: 21n }), on(version)), /maxLockCounts 21 exceeds the cap of 20/)
+        await allowed(single(version, { counts: 20n }), on(version))
+        const tight = testPolicy({ escrowPayees: [node], escrowMaxLockSeconds: 3600, escrowMaxLockCounts: 1 })
+        assertDenied(await run(single(version, {}, tight), on(version), tight), /maxLockSeconds 7200 exceeds the cap of 3600/)
+        assertDenied(await run(single(version, { seconds: 60n, counts: 2n }, tight), on(version), tight), /maxLockCounts/)
+      })
+
+      it('checks every element of authorizeMultiple', async () => {
+        await allowed(multiple(version, [{}, { amount: 5n }]), on(version))
+        assertDenied(await run(multiple(version, [{}, { payee: ADDR.stranger }]), on(version)), /not in escrowPayees/)
+        assertDenied(await run(multiple(version, [{}, { token: ADDR.stranger }]), on(version)), /not in paymentTokens/)
+        assertDenied(await run(multiple(version, [{}, { amount: 1001n }]), on(version)), /maxLockedAmount/)
+        assertDenied(await run(multiple(version, [{ counts: 100n }, {}]), on(version)), /maxLockCounts/)
+      })
+
+      it('refuses authorizeMultiple with arrays of different lengths', async () => {
+        const columns = args({}, version).map((value) => [value])
+        columns[1] = [node, node]
+        const data = calldata(withPayee, 'escrow', version === 1 ? V1_MULTI : V2_MULTI, columns)
+        assertDenied(await run(data, on(version)), /malformed authorizeMultiple/)
+      })
+
+      it('always allows revoking (all limits 0), for any payee and token', async () => {
+        const revoke = { token: ADDR.stranger, payee: ADDR.stranger, amount: 0n, seconds: 0n, counts: 0n }
+        await allowed(single(version, revoke), on(version))
+        await allowed(multiple(version, [revoke, {}]), on(version))
+        const noPayees = testPolicy()
+        await allowed(single(version, revoke, noPayees), on(version), noPayees)
+      })
+
+      it(`refuses the v${version === 1 ? 2 : 1} authorize on a v${version} escrow`, async () => {
+        const other = version === 1 ? 2 : 1
+        assertDenied(await run(single(other), on(version)), new RegExp(`is Escrow v${version}: the v${other} authorize`))
+        assertDenied(await run(multiple(other, [{}]), on(version)), new RegExp(`the v${other} authorizeMultiple`))
+      })
+    })
+  }
+
+  it('bounds the v2 expiry; expiry 0 only unless escrowRequireExpiry', async () => {
+    const latest = nowSeconds + 9n * 24n * 3600n
+    await allowed(single(2, { expiry: latest }), ADDR.escrow)
+    assertDenied(await run(single(2, { expiry: latest + 1n }), ADDR.escrow), /expiryTimestamp .* is later than/)
+    assertDenied(await run(multiple(2, [{}, { expiry: 2n ** 64n }]), ADDR.escrow), /expiryTimestamp/)
+    const strict = testPolicy({ escrowPayees: [node], escrowRequireExpiry: true, escrowMaxExpirySeconds: 3600 })
+    assertDenied(await run(single(2, {}, strict), ADDR.escrow, strict), /without expiry/)
+    await allowed(single(2, { expiry: nowSeconds + 3600n }, strict), ADDR.escrow, strict)
+    assertDenied(await run(single(2, { expiry: nowSeconds + 3601n }, strict), ADDR.escrow, strict), /later than/)
+    // Revoking is still allowed with expiry 0.
+    await allowed(single(2, { amount: 0n, seconds: 0n, counts: 0n }, strict), ADDR.escrow, strict)
   })
 
-  it('checks every payee of authorizeMultiple, v1 and v2', async () => {
-    const withPayee = testPolicy({ escrowPayees: [node] })
-    const multiple = (version: 1 | 2, payees: string[]) => {
-      const args: unknown[] = [payees.map(() => ADDR.ocean), payees, payees.map(() => 1n), payees.map(() => 60n), payees.map(() => 1n)]
-      if (version === 2) args.push(payees.map(() => 0n))
-      const types = Array(version === 2 ? 6 : 5).fill(0).map((_, i) => (i < 2 ? 'address[]' : 'uint256[]'))
-      return calldata(withPayee, 'escrow', `authorizeMultiple(${types.join(',')})`, args)
+  it('allows deposits only in payment tokens', async () => {
+    for (const to of [ADDR.escrow, ADDR.legacyEscrow]) {
+      await allowed(calldata(withPayee, 'escrow', 'deposit', [ADDR.ocean, 100n]), to)
+      assertDenied(await run(calldata(withPayee, 'escrow', 'deposit', [ADDR.stranger, 100n]), to), /deposit token .* not in paymentTokens/)
+      await allowed(calldata(withPayee, 'escrow', 'depositMultiple', [[ADDR.ocean], [1n]]), to)
+      assertDenied(
+        await run(calldata(withPayee, 'escrow', 'depositMultiple', [[ADDR.ocean, ADDR.stranger], [1n, 1n]]), to),
+        /deposit token .* not in paymentTokens/
+      )
     }
+  })
+
+  it('allows only withdraw and revoking on a retired escrow', async () => {
+    const to = ADDR.retiredEscrow
+    await allowed(calldata(withPayee, 'escrow', 'withdraw', [[ADDR.ocean, ADDR.stranger], [1n, 2n]]), to)
     for (const version of [1, 2] as const) {
-      assert.equal((await run(withPayee, multiple(version, [node]))).allowed, true)
-      assertDenied(await run(withPayee, multiple(version, [node, ADDR.stranger])), /not in escrowPayees/)
+      await allowed(single(version, { payee: ADDR.stranger, amount: 0n, seconds: 0n, counts: 0n }), to)
+      await allowed(multiple(version, [{ amount: 0n, seconds: 0n, counts: 0n }]), to)
+      assertDenied(await run(single(version), to), /is retired: only revoking/)
+      assertDenied(await run(multiple(version, [{ amount: 0n, seconds: 0n, counts: 0n }, {}]), to), /is retired/)
     }
+    assertDenied(await run(calldata(withPayee, 'escrow', 'deposit', [ADDR.ocean, 1n]), to), /is retired: only withdraw/)
+  })
+
+  it('refuses an escrow listed under both generations', () => {
+    assert.throws(() => testPolicy({ legacyEscrows: [ADDR.escrow] }), /listed as both v2 and v1/)
+    // An escrow in use is not retired.
+    const policy = testPolicy({ retiredEscrows: [ADDR.escrow] })
+    assert.equal(policy.escrowGenerations.get(ADDR.escrow), 'v2')
   })
 })
 
-describe('OP Sepolia defaults', () => {
-  it('recognises devEURAU as a payment token', () => {
+describe('default escrows', () => {
+  const OP_SEPOLIA_V2 = ['0x8bA04715B1b210f710426b21A29887EEd4EA6751', '0x1706DF1f2d93558D1d77bEd49ccdB8B88fAfC306']
+  const OP_SEPOLIA_V1 = ['0x7842Fa3B2d87Ff1cd52C4152382f7C4B3406E5A6', '0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02']
+
+  it('recognises devEURAU as a payment token on OP Sepolia', () => {
     const config = loadPolicy(11155420)
     assert.ok(config.paymentTokens.includes('0xD35141583f374d401fee1BFdDc35910E1D33a588'))
     compilePolicy(config)
   })
 
-  it('knows the redeployed Escrow v2 contracts that ocean.js 10 uses', () => {
+  it('splits the OP Sepolia escrows by generation', () => {
     const config = loadPolicy(11155420)
-    assert.ok(config.escrows.includes('0x8bA04715B1b210f710426b21A29887EEd4EA6751'), 'Escrow v2')
-    assert.ok(config.escrows.includes('0x1706DF1f2d93558D1d77bEd49ccdB8B88fAfC306'), 'EnterpriseEscrow v2')
-    // pontusx-node (contracts 2.x) still quotes the v1 EnterpriseEscrow.
-    assert.ok(config.escrows.includes('0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02'), 'EnterpriseEscrow v1')
-    assert.equal(compilePolicy(config).fixed.get('0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02'), 'escrow')
+    assert.deepEqual(config.escrows, OP_SEPOLIA_V2)
+    // pontusx-node (contracts 2.x) still quotes the v1 escrows.
+    assert.deepEqual(config.legacyEscrows, OP_SEPOLIA_V1)
+    assert.deepEqual(config.retiredEscrows, [])
+    const compiled = compilePolicy(config)
+    assert.equal(compiled.escrowGenerations.get(OP_SEPOLIA_V1[1]), 'v1')
+    assert.equal(compiled.escrowGenerations.get(OP_SEPOLIA_V2[0]), 'v2')
+  })
+
+  it('pins ESCROW_ADDRESS and retires the other escrows', () => {
+    const v1 = loadPolicy(11155420, undefined, OP_SEPOLIA_V1[1].toLowerCase())
+    assert.deepEqual(v1.escrows, [])
+    assert.deepEqual(v1.legacyEscrows, [OP_SEPOLIA_V1[1]])
+    assert.deepEqual(new Set(v1.retiredEscrows), new Set([...OP_SEPOLIA_V2, OP_SEPOLIA_V1[0]]))
+    const v2 = loadPolicy(11155420, undefined, OP_SEPOLIA_V2[0])
+    assert.deepEqual(v2.escrows, [OP_SEPOLIA_V2[0]])
+    assert.deepEqual(v2.legacyEscrows, [])
+    assert.equal(v2.retiredEscrows?.length, 3)
+  })
+
+  it('refuses an unknown ESCROW_ADDRESS unless POLICY_FILE lists it', () => {
+    assert.throws(() => loadPolicy(11155420, undefined, ADDR.stranger), /ESCROW_ADDRESS .* is not a known escrow of chain 11155420/)
+    const dir = mkdtempSync(join(tmpdir(), 'policy-'))
+    const file = join(dir, 'policy.json')
+    writeFileSync(file, JSON.stringify({ legacyEscrows: [ADDR.stranger] }))
+    const config = loadPolicy(11155420, file, ADDR.stranger)
+    assert.deepEqual(config.escrows, [])
+    assert.deepEqual(config.legacyEscrows, [ADDR.stranger])
+    assert.equal(config.retiredEscrows?.length, 4)
+  })
+
+  it('retires the contracts 2.10.0 escrows that 3.2 replaced', () => {
+    const cases: Record<number, { retired: string[]; v1?: string[] }> = {
+      1: { retired: ['0x10E71722c34B16440D6889287F3Ed77A74f809BE', '0x3dE5029154256aC90E483f7a4068388F90f3e940'] },
+      10: { retired: ['0xA4E108a4fa07C931cFe4bF2c1c6f9C1579d5a819', '0xe8c6Dc39602031A152440311e364818ba25C2Bc1'] },
+      8453: { retired: ['0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02'] },
+      [SEPOLIA]: { retired: ['0x98307499910691aaA93A2D753A02ca5d908D3Cf7', '0x4aA261bC595abC6fDEf0255C83e2a9305261753f'] },
+      // Oasis Sapphire: 3.2 still lists the 2.10.0 Escrow, so it stays in use as v1.
+      23294: { retired: [], v1: ['0x86F2BB9F8f18B5a836b342199a3eC89F282E4018'] }
+    }
+    for (const [chainId, expected] of Object.entries(cases)) {
+      const config = loadPolicy(Number(chainId))
+      assert.deepEqual(config.retiredEscrows, expected.retired, `retired on ${chainId}`)
+      assert.deepEqual(config.legacyEscrows, expected.v1 ?? [], `v1 on ${chainId}`)
+      for (const escrow of [...expected.retired, ...(expected.v1 ?? [])]) assert.ok(!config.escrows.includes(escrow))
+      const compiled = compilePolicy(config)
+      for (const escrow of expected.retired) assert.equal(compiled.escrowGenerations.get(escrow), 'retired')
+    }
+  })
+
+  it('a pinned 2.10.0 escrow on another chain is v1 in use', () => {
+    const config = loadPolicy(SEPOLIA, undefined, '0x4aA261bC595abC6fDEf0255C83e2a9305261753f')
+    assert.deepEqual(config.legacyEscrows, ['0x4aA261bC595abC6fDEf0255C83e2a9305261753f'])
+    assert.deepEqual(config.escrows, [])
+  })
+})
+
+describe('POLICY_FILE validation', () => {
+  const write = (content: unknown) => {
+    const file = join(mkdtempSync(join(tmpdir(), 'policy-')), 'policy.json')
+    writeFileSync(file, JSON.stringify(content))
+    return file
+  }
+
+  it('accepts the escrow limits', () => {
+    const config = loadPolicy(
+      SEPOLIA,
+      write({ escrowMaxLockedAmount: { [ADDR.ocean]: '5' }, escrowMaxLockSeconds: 60, escrowMaxLockCounts: 2, escrowMaxExpirySeconds: 120, escrowRequireExpiry: true })
+    )
+    assert.equal(config.escrowMaxLockSeconds, 60)
+    assert.equal(config.escrowRequireExpiry, true)
+  })
+
+  it('refuses unknown fields and wrong types', () => {
+    assert.throws(() => loadPolicy(SEPOLIA, write({ escrowMaxLockSecond: 60 })), /Invalid POLICY_FILE[\s\S]*escrowMaxLockSecond/)
+    assert.throws(() => loadPolicy(SEPOLIA, write({ escrowMaxLockSeconds: '60' })), /escrowMaxLockSeconds/)
+    assert.throws(() => loadPolicy(SEPOLIA, write({ escrowMaxLockedAmount: { [ADDR.ocean]: '1.5' } })), /escrowMaxLockedAmount/)
+    assert.throws(() => loadPolicy(SEPOLIA, write({ escrows: ['0x12'] })), /escrows/)
   })
 })
