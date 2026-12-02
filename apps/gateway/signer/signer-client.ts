@@ -129,6 +129,8 @@ class SignerTransport {
         headers['x-request-id'] = context.requestId
         headers['x-on-behalf-of'] = formatOnBehalfOf(context.onBehalfOf)
       }
+      // SDK gas estimation and OIDC token refresh can outlast the worker deadline.
+      if (path === 'send-transaction') context?.signal?.throwIfAborted()
       return this.options.signerFetch(`${this.baseUrl}/${path}`, {
         method,
         headers,

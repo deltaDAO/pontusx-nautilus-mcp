@@ -1,6 +1,7 @@
+import type { AssetV5 } from '@oceanprotocol/ddo-js'
 import {
   getDatatokenForService,
-  getDid,
+  PolicySessionResolver,
   getOrderPrice,
   getPricingInfo,
   getService,
@@ -170,6 +171,11 @@ export async function priceService(
   }
 }
 
+export function assertFreeComputeServices(dataset: ServicePrice, algorithm: ServicePrice): void {
+  if ([dataset, algorithm].some((service) => service.schema !== 'free' || service.amount !== 0n))
+    throw new OceanToolError('free compute requires free dataset and algorithm services with zero order fees')
+}
+
 function feeOrRefuse<T>(read: () => T): T {
   try {
     return read()
@@ -185,15 +191,21 @@ function feeOrRefuse<T>(read: () => T): T {
  * service's endpoint), with the wallet as consumer. Refuses a fee in another token.
  */
 export async function quoteAccessProviderFee(
-  provider: NautilusService,
+  provider: Pick<NautilusService, 'paymentToken' | 'credentialProvider'>,
   nautilus: Nautilus,
-  asset: unknown,
+  asset: AssetV5,
   price: Pick<ServicePrice, 'serviceId' | 'serviceEndpoint'>
 ): Promise<bigint> {
   const root = nautilus.getNodeClient()
   const node = price.serviceEndpoint ? root.forEndpoint(price.serviceEndpoint) : root
   const consumerAddress = await nautilus.getSigner().getAddress()
-  const initialized = await node.initialize(getDid(asset), price.serviceId, { consumerAddress })
+  // The service node verifies a native SSI session before returning even a zero-fee quote.
+  const resolver = new PolicySessionResolver({ credentials: provider.credentialProvider() })
+  const session = await resolver.resolveSession({ node, asset, serviceId: price.serviceId, consumerAddress })
+  const initialized = await node.initialize(asset.id, price.serviceId, {
+    consumerAddress,
+    ...(session?.protocol === 'ssi' ? { policyServer: session.payload } : {})
+  })
   const charge = feeOrRefuse(() => chargedProviderFee(initialized?.providerFee as never))
   if (!charge) return 0n
   const token = await provider.paymentToken()
@@ -206,4 +218,21 @@ export function assertTrustedEndpoint(endpoint: string | undefined, trustedNodes
   const node = normaliseUrl(endpoint)
   if (!/^https?:\/\//.test(node) || !trustedNodes.some((trusted) => normaliseUrl(trusted) === node))
     throw new OceanToolError(`${what} is served by ${endpoint}, which is not in TRUSTED_NODES; refused`)
+}
+
+/** Aquarius nodes return grouped DDOs or Elasticsearch hits containing the DDO as _source. */
+export function searchDocuments(response: unknown): unknown[] {
+  if (Array.isArray(response)) {
+    return response.flatMap((group: unknown) => {
+      if (!group || typeof group !== 'object' || !('results' in group) || !Array.isArray(group.results))
+        throw new OceanToolError('search: unexpected Aquarius result group')
+      return group.results
+    })
+  }
+  if (response && typeof response === 'object' && 'hits' in response) {
+    const hits = response.hits
+    if (hits && typeof hits === 'object' && 'hits' in hits && Array.isArray(hits.hits))
+      return hits.hits.map((hit) => hit?._source)
+  }
+  throw new OceanToolError('search: unexpected Aquarius response')
 }

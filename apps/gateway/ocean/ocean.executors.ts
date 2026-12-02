@@ -50,15 +50,15 @@ import {
   fetchSameOrigin,
   limitBytes
 } from './download.js'
-import { inPaymentToken, orderTotal } from './fees.js'
+import { inPaymentToken } from './fees.js'
 import type { NautilusService } from './nautilus.provider.js'
 import {
   assertTrustedEndpoint,
   concise,
   dispositionFileName,
   OceanToolError,
+  assertFreeComputeServices,
   priceService,
-  quoteAccessProviderFee,
   safeFileName
 } from './ocean-helpers.js'
 import type { AccessInput, ComputeInput, EditInput, PublishInput, RevokeInput, SetPriceInput } from './ocean.schemas.js'
@@ -104,8 +104,8 @@ export class OceanExecutors {
   }
 
   /** The instance, with the signer's call context set for this job's async flow. */
-  private instance(ctx: WorkerContext): Promise<Nautilus> {
-    return this.nautilus.get({ ...ctx.onBehalfOf, requestId: ctx.requestId })
+  private instance(ctx: WorkerContext, signal?: AbortSignal): Promise<Nautilus> {
+    return this.nautilus.get({ ...ctx.onBehalfOf, requestId: ctx.requestId, signal })
   }
 
   private async assetOf(nautilus: Nautilus, did: string) {
@@ -441,36 +441,27 @@ export class OceanExecutors {
     const price = await this.priceNow(nautilus, asset, input.serviceId, 'access').catch((error) => {
       throw concise('pricing the service', error)
     })
-    const quotedFee = await quoteAccessProviderFee(this.nautilus, nautilus, asset, price).catch((error) => {
-      throw concise('quoting the provider fee', error)
-    })
-    // The actual total right before paying: refused above the confirmed estimate or a cap.
-    await ctx.checkSpend(orderTotal({ price: price.price, publishMarketFee: price.publishMarketFee, providerFee: quotedFee }).toString())
     ctx.signal.throwIfAborted()
-
-    // nautilus asks for the fee it is about to pay (none when an order in force is reused
-    // as it stands). The price is read again there, as late as possible before the order.
-    let refusal: unknown
     let access
     try {
       access = await nautilus.access({
         assetDid: input.did,
-        serviceId: input.serviceId,
-        confirmProviderFees: async (fees) => {
-          try {
-            const providerFee = await this.providerFeesOf(fees)
-            const now = await priceService(this.nautilus, nautilus, asset, input.serviceId, 'access')
-            await ctx.checkSpend(orderTotal({ price: now.price, publishMarketFee: now.publishMarketFee, providerFee }).toString())
-            return true
-          } catch (error) {
-            refusal = error
-            this.logger.warn({ jobId: job.id, err: (error as Error).message }, 'ocean: provider fee refused')
-            return false
-          }
+        serviceId: price.serviceId,
+        // The provider fee alone cannot exceed the entire approved spend. The settlement
+        // hook then checks it together with every charge of the order the SDK will send.
+        maxProviderFee: this.config.PAYMENT_TOKEN
+          ? { token: this.config.PAYMENT_TOKEN, amount: job.spendEstimate }
+          : [],
+        beforeSettlement: async (charges) => {
+          let total = 0n
+          for (const charge of charges)
+            total += inPaymentToken('order charge', charge, this.config.PAYMENT_TOKEN ?? '')
+          await ctx.checkSpend(total.toString())
+          ctx.signal.throwIfAborted()
         }
       })
     } catch (error) {
-      throw concise('ordering', refusal ?? error)
+      throw concise('ordering', error)
     }
     const metadata = getMetadata(asset) as { name?: string; additionalInformation?: Record<string, unknown> }
     const fallback = safeFileName(metadata.name ?? '', 'download')
@@ -496,7 +487,7 @@ export class OceanExecutors {
 
   private async compute(job: JobRecord, ctx: WorkerContext): Promise<JobOutcome> {
     const input = job.input as unknown as ComputeInput
-    const nautilus = await this.instance(ctx)
+    const nautilus = await this.instance(ctx, input.free ? ctx.signal : undefined)
     const [dataset, algorithm] = await Promise.all([
       this.assetOf(nautilus, input.datasetDid),
       this.assetOf(nautilus, input.algorithmDid)
@@ -525,42 +516,56 @@ export class OceanExecutors {
       this.logger.warn({ jobId: job.id, err: (error as Error).message }, `ocean: ${what} refused`)
       return false
     }
+    const inputs = {
+      dataset: { did: input.datasetDid, serviceId: priced.datasetPrice.serviceId },
+      algorithm: { did: input.algorithmDid, serviceId: priced.algorithmPrice.serviceId },
+      computeEnv: input.computeEnv
+    }
     let result
+    let txHashes: string[] = []
     try {
-      result = await nautilus.compute({
-        dataset: { did: input.datasetDid, serviceId: priced.datasetPrice.serviceId },
-        algorithm: { did: input.algorithmDid, serviceId: priced.algorithmPrice.serviceId },
-        computeEnv: input.computeEnv,
-        maxJobDuration: input.maxJobDurationSeconds,
-        paymentToken: this.config.PAYMENT_TOKEN,
-        confirmProviderFees: async (fees) => {
-          try {
-            providerFees = await this.providerFeesOf(fees)
-            orders = (await priceOrders()).orders
-            await ctx.checkSpend((orders + providerFees).toString())
-            return true
-          } catch (error) {
-            return refuse('provider fee', error)
+      if (input.free) {
+        assertFreeComputeServices(priced.datasetPrice, priced.algorithmPrice)
+        if (job.input.orderFreeInputs !== true || job.input.freeOrderGasQuoted !== true)
+          throw new OceanToolError('request a new confirmation covering the network gas for the free compute input orders')
+        const free = await nautilus.freeCompute({ ...inputs, orderFreeInputs: true, signal: ctx.signal })
+        result = free
+        txHashes = [...new Set(Object.values(free.orders ?? {}))]
+      } else {
+        const paid = await nautilus.compute({
+          ...inputs,
+          maxJobDuration: input.maxJobDurationSeconds,
+          paymentToken: this.config.PAYMENT_TOKEN,
+          confirmProviderFees: async (fees) => {
+            try {
+              providerFees = await this.providerFeesOf(fees)
+              orders = (await priceOrders()).orders
+              await ctx.checkSpend((orders + providerFees).toString())
+              return true
+            } catch (error) {
+              return refuse('provider fee', error)
+            }
+          },
+          confirmEscrowPayment: async (payment) => {
+            try {
+              if (!(await this.nautilus.allowEscrowPayment(payment)))
+                throw new OceanToolError('the escrow payment is not in PAYMENT_TOKEN or is above MAX_PER_ORDER')
+              orders = (await priceOrders()).orders
+              await ctx.checkSpend((orders + providerFees + payment.amount).toString())
+              return true
+            } catch (error) {
+              return refuse('escrow payment', error)
+            }
           }
-        },
-        confirmEscrowPayment: async (payment) => {
-          try {
-            if (!(await this.nautilus.allowEscrowPayment(payment)))
-              throw new OceanToolError('the escrow payment is not in PAYMENT_TOKEN or is above MAX_PER_ORDER')
-            orders = (await priceOrders()).orders
-            await ctx.checkSpend((orders + providerFees + payment.amount).toString())
-            return true
-          } catch (error) {
-            return refuse('escrow payment', error)
-          }
-        }
-      })
+        })
+        result = paid
+        txHashes = [...new Set(Object.values(paid.orders))]
+      }
     } catch (error) {
       throw concise('starting the compute job', refusal ?? error)
     }
     const jobId = result.jobs[0]?.jobId
     if (!jobId) throw new OceanToolError('the node returned no compute job')
-    const txHashes = [...new Set(Object.values(result.orders))]
     return {
       did: input.datasetDid,
       txHashes,

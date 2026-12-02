@@ -4,6 +4,7 @@ import { after, before, describe, it } from 'node:test'
 import type { NestExpressApplication } from '@nestjs/platform-express'
 import { verifyMessage } from 'ethers'
 import { TokenError } from '../../libs/oidc/index.js'
+import { SignerClient } from '../gateway/signer/signer-client.js'
 import { createSignerApp } from './app.js'
 import { LocalKeyBackend } from './key-backend.js'
 import { SigningService } from './signing.service.js'
@@ -101,6 +102,29 @@ describe('signer HTTP API', () => {
     assert.equal(body.error, 'policy_rejection')
     assert.equal(typeof body.reason, 'string')
     assert.ok(!JSON.stringify(body).includes(CANARY))
+  })
+
+  it('signs the gateway client request and records both caller fields', async () => {
+    const issuer = 'https://issuer.example'
+    const client = new SignerClient({
+      signerUrl: base, chainId: CHAIN_ID, issuer, clientId: 'nautilus-signer-caller', clientSecret: 'fixture',
+      signerFetch: fetch,
+      oidcFetch: async (url) => Response.json(String(url).endsWith('/token')
+        ? { access_token: 'good-token', expires_in: 60 }
+        : { issuer, token_endpoint: issuer + '/token' })
+    })
+    client.setCallContext({ requestId: 'ssi-quote-test', onBehalfOf: { sub: 'user-42', username: 'Renée;Ops@example.com' } })
+    const digest = new Uint8Array(32).fill(42)
+    assert.equal(verifyMessage(digest, await client.signMessage(digest)), key.address)
+    const signed = lines.map((line) => JSON.parse(line)).find((line) => line.requestId === 'ssi-quote-test' && line.msg === 'message signed')
+    assert.equal(signed.onBehalfOf, 'sub=user-42;username=Ren%C3%A9e%3BOps%40example.com')
+  })
+
+  it('rejects malformed or control-bearing caller fields', async () => {
+    for (const header of ['sub=x;username=a;extra=b', 'sub=x;username=a%0Ab', 'sub=x;username=%FF', 'sub=;username=a']) {
+      const response = await call('GET', 'address', { headers: { 'x-on-behalf-of': header } })
+      assert.equal(response.status, 400)
+    }
   })
 
   it('rejects invalid input with 400 without echoing it', async () => {

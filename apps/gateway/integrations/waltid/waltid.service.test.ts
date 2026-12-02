@@ -7,7 +7,10 @@ import { describe, it } from 'node:test'
 import {
   type AccessKeyAccount,
   type CredentialChallenge,
+  CredentialPresentationError,
   type OceanNodeClient,
+  PolicyDeniedError,
+  PolicySessionResolver,
   type WalletApi2AccessKeyOptions,
   type WalletApi2CredentialMetadata,
   type WalletApi2CredentialReaderAccessKeyOptions,
@@ -224,6 +227,44 @@ describe('WaltIdIntegration (wallet-api2 with an access key)', () => {
     fake.auditFails = () => true
     const node = { nodeUri: 'https://other.example.com' } as OceanNodeClient
     await assert.rejects(service.credentialProvider().present(challengeFor({ node })), /not a trusted node/)
+  })
+
+  it('reports an explicit verifier refusal while the SSI session is still pending and preserves other wallet failures', async () => {
+    const { service, fake } = setup()
+    const { serviceId, consumerAddress, sessionId, redirectUri, verifierHost, dcql, node, asset } = challengeFor()
+    let statusReads = 0
+    const request = {
+      consumerAddress,
+      serviceId,
+      asset: {
+        id: asset.id, version: '5.0.0', credentialSubject: {
+          services: [{ id: serviceId }], credentials: { allow: [{ type: 'SSIpolicyV2', values: [] }] }
+        }
+      } as unknown as CredentialChallenge['asset'],
+      node: {
+        nodeUri: node.nodeUri,
+        policySessionAddress: (address: string) => address,
+        getSsiCapabilities: async () => ({ enabled: true, verifierPublicHost: verifierHost }),
+        ssiInitiate: async () => ({ required: true, consumerAddress, sessionId, requestUri: redirectUri, dcql }),
+        ssiStatus: async () => {
+          statusReads++
+          return { status: 'pending', results: [] }
+        }
+      } as unknown as OceanNodeClient
+    }
+    const resolver = new PolicySessionResolver({ credentials: service.credentialProvider() })
+    const resolve = () => resolver.resolveSession(request)
+    const rejected = new CredentialPresentationError('Rejected', undefined, 'verifier-rejected')
+    fake.afterSelect = async () => { throw rejected }
+    await assert.rejects(resolve, (error) =>
+      error instanceof PolicyDeniedError && error.source === 'ssi' && error.cause === rejected
+    )
+    assert.equal(statusReads, 1)
+
+    const failed = new CredentialPresentationError('Wallet failed', undefined, 'wallet-failed')
+    fake.afterSelect = async () => { throw failed }
+    await assert.rejects(resolve, (error) => error === failed)
+    assert.equal(statusReads, 1)
   })
 
   it('refuses an untrusted node before the wallet is asked, and audits the refusal', async () => {

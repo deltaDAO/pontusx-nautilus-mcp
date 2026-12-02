@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { Inject, Injectable } from '@nestjs/common'
 import {
   getCredentials,
@@ -39,8 +40,10 @@ import {
   concise,
   normaliseUrl,
   OceanToolError,
+  assertFreeComputeServices,
   priceService,
   quoteAccessProviderFee,
+  searchDocuments,
   type ServicePrice
 } from './ocean-helpers.js'
 import {
@@ -64,6 +67,22 @@ import {
   type SetPriceInput,
   setPriceInputSchema
 } from './ocean.schemas.js'
+
+/** One active job per caller, resolved pair of services and approved compute terms. */
+export function computeJobKey(
+  sub: string,
+  input: ComputeInput,
+  dataset: ServicePrice,
+  algorithm: ServicePrice,
+  nodeBudget: bigint
+): string {
+  const identity = [
+    sub, input.datasetDid, dataset.serviceId, input.algorithmDid, algorithm.serviceId,
+    input.free ?? false, input.computeEnv, input.maxJobDurationSeconds, input.maxNodeFees,
+    dataset.amount.toString(), algorithm.amount.toString(), nodeBudget.toString()
+  ]
+  return `compute:${createHash('sha256').update(JSON.stringify(identity)).digest('hex')}`
+}
 
 /** Untrusted DDO text is cut, so a hostile description cannot flood the agent's context. */
 const clip = (value: unknown, max = 2_000) =>
@@ -218,19 +237,18 @@ export class OceanTools {
         } catch (error) {
           throw concise('search', error)
         }
-        const hits = (response as { hits?: { hits?: Array<{ _source?: unknown }> } })?.hits?.hits ?? []
-        const assets = hits.flatMap((hit) => {
+        const assets = searchDocuments(response).flatMap((document) => {
           try {
-            const metadata = getMetadata(hit._source)
+            const metadata = getMetadata(document)
             return [
               {
-                did: getDid(hit._source),
+                did: getDid(document),
                 name: metadata.name,
                 type: metadata.type,
                 author: metadata.author,
                 tags: metadata.tags,
                 description: clip(metadata.description, 300),
-                services: getServices(hit._source).map((service) => ({ id: service.id, type: service.type }))
+                services: getServices(document).map((service) => ({ id: service.id, type: service.type }))
               }
             ]
           } catch {
@@ -658,7 +676,7 @@ export class OceanTools {
       name: 'start_compute',
       title: 'Start a compute job',
       description:
-        'Starts a Compute-to-Data job of an algorithm on a dataset, paying both orders, the node’s provider fees and its escrow from the organisation wallet. The human confirms a ceiling for the node’s part (maxNodeFees, default: what is left of MAX_PER_ORDER after the orders). Needs confirmation. Poll get_compute_status with the returned job id, then get_compute_result.',
+        'Starts a Compute-to-Data job of an algorithm on a dataset, paying both orders, the node’s provider fees and its escrow from the organisation wallet. The human confirms a ceiling for the node’s part (maxNodeFees, default: what is left of MAX_PER_ORDER after the orders). For a free environment and free services, pass free=true and computeEnv, omitting fee and duration options. Needs confirmation. Poll get_compute_status with the returned job id, then get_compute_result.',
       role: 'ocean:consume',
       annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true },
       input: computeInputSchema,
@@ -678,15 +696,23 @@ export class OceanTools {
           this.config.TRUSTED_NODES,
           `algorithm service ${algorithmPrice.serviceId}`
         )
+        if (input.free) {
+          if (!input.computeEnv || input.maxNodeFees !== undefined || input.maxJobDurationSeconds !== undefined)
+            throw new OceanToolError('free compute requires computeEnv and uses the environment’s own fee and duration settings')
+          assertFreeComputeServices(datasetPrice, algorithmPrice)
+          const environments = await nautilus.getComputeEnvironments()
+          if (!environments.some((env) => env.id === input.computeEnv && env.free))
+            throw new OceanToolError('this environment does not advertise free compute')
+        }
         const orders = datasetPrice.amount + algorithmPrice.amount
         // The node quotes its provider fees and the escrow only while the job is started, so
         // the human confirms a ceiling for them; the worker refuses anything above it.
         const token = this.config.PAYMENT_TOKEN ? await this.nautilus.paymentToken() : undefined
         const requested = input.maxNodeFees !== undefined && token ? parseUnits(input.maxNodeFees, token.decimals) : undefined
-        const nodeBudget = token ? computeNodeBudget(orders, await this.nautilus.maxPerOrder(), requested) : 0n
+        const nodeBudget = !input.free && token ? computeNodeBudget(orders, await this.nautilus.maxPerOrder(), requested) : 0n
         const total = orders + nodeBudget
         const summary = {
-          action: 'Start a compute job',
+          action: input.free ? 'Start a free compute job' : 'Start a compute job',
           dataset: {
             did: input.datasetDid,
             name: getMetadata(dataset).name,
@@ -705,8 +731,14 @@ export class OceanTools {
           cost: {
             orders: await this.display(orders),
             nodeFeesAndEscrowAtMost: await this.display(nodeBudget),
-            totalAtMost: await this.display(total),
-            note: "Provider fees and escrow are the node's quote when the job starts, in the payment token; the job is refused if they exceed this ceiling or the spend caps."
+            ...(input.free ? {
+              paymentTokenTotalAtMost: await this.display(total),
+              networkGasEstimate: await this.nautilus.estimateFreeOrderGas(),
+              note: 'Gas estimate at current rates for two input orders, allowing four transactions at 300,000 gas each. An on-chain reuse or atomic order takes one transaction per input. An existing order used as-is takes none. Actual network fees vary.'
+            } : {
+              totalAtMost: await this.display(total),
+              note: "Provider fees and escrow are the node's quote when the job starts, in the payment token; the job is refused if they exceed this ceiling or the spend caps."
+            })
           },
           deliverResultsTo: `${this.config.NEXTCLOUD_INBOX_FOLDER}/${ctx.principal.username}/ (with get_compute_result)`,
           payer: await this.nautilus.walletAddress()
@@ -715,10 +747,10 @@ export class OceanTools {
           ctx,
           {
             kind: 'start_compute',
-            input: { ...input, datasetServiceId: datasetPrice.serviceId, algorithmServiceId: algorithmPrice.serviceId },
+            input: { ...input, ...(input.free && { orderFreeInputs: true, freeOrderGasQuoted: true }), datasetServiceId: datasetPrice.serviceId, algorithmServiceId: algorithmPrice.serviceId },
             summary,
             spendEstimate: total.toString(),
-            idempotencyKey: `${input.datasetDid}:${datasetPrice.serviceId}:${ctx.principal.sub}:compute:${input.algorithmDid}`
+            idempotencyKey: computeJobKey(ctx.principal.sub, input, datasetPrice, algorithmPrice, nodeBudget)
           },
           `Confirm the compute job on "${getMetadata(dataset).name}"`
         )

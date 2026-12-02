@@ -4,6 +4,7 @@ import {
   type CredentialChallenge,
   CredentialPresentationError,
   type CredentialProvider,
+  PolicyDeniedError,
   type WalletApi2AccessKeyOptions,
   WalletApi2CredentialProvider,
   WalletApi2CredentialReader,
@@ -227,6 +228,17 @@ export class WaltIdIntegration implements WaltIdService, OnModuleDestroy {
         args: { ...base.args, holderDid: sent?.holderDid },
         detail: errorText(error)
       })
+      // A verifier can refuse the wallet before the node has recorded the outcome.
+      if (error instanceof CredentialPresentationError && error.reason === 'verifier-rejected')
+        throw new PolicyDeniedError({
+          nodeUri: challenge.node.nodeUri,
+          did: challenge.asset.id,
+          serviceId: challenge.serviceId,
+          consumerAddress: challenge.consumerAddress,
+          source: 'ssi',
+          reason: 'The verifier rejected the presentation.',
+          cause: error
+        })
       throw error
     }
 
