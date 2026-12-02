@@ -50,12 +50,15 @@ export async function assertDdoSigningKey(issuer: string, keyId: string): Promis
   const relative = keyId.startsWith('#')
   const qualified = keyId.startsWith('did:') || keyId.includes('#')
   const selectedId = relative ? issuer + keyId : qualified ? keyId : issuer + '#' + keyId
+  // wallet-api2 returns an internal KMS alias here and the public assertion method in the signed JWS.
+  // For these aliases preflight checks key availability; the signer verifies the exact JWS kid and signature.
+  const kmsAlias = /^oe\.[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.kms\.[a-z0-9_-]+$/i.test(keyId)
   for (const [id, jwk] of keys) {
     if (!keyId || (qualified && id !== selectedId)) continue
     if (jwk.kty !== 'RSA' && jwk.kty !== 'EC' && jwk.kty !== 'OKP') continue
     // RFC 7638 also checks that the public parameters for this key type are present.
     const thumbprint = await calculateJwkThumbprint(jwk).catch(() => undefined)
-    if (thumbprint && (id === selectedId || jwk.kid === keyId || thumbprint === keyId)) return
+    if (thumbprint && (kmsAlias || id === selectedId || jwk.kid === keyId || thumbprint === keyId)) return
   }
   throw new Error('The wallet signing key is not an assertion method of the DDO issuer')
 }
