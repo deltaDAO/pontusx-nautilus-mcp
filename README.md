@@ -2,7 +2,7 @@
 
 An [MCP](https://modelcontextprotocol.io) server that lets AI agents (Claude, or any other
 MCP host) search, publish, buy and run compute on Ocean Enterprise assets through
-[nautilus](https://github.com/deltaDAO/nautilus) (`@deltadao/nautilus` 2.0.0-beta.4), on
+[nautilus](https://github.com/deltaDAO/nautilus) (`@deltadao/nautilus` 2.0.0-beta.5), on
 behalf of the people in an organisation.
 
 A user connects their agent to the gateway and signs in with the organisation's Keycloak.
