@@ -50,10 +50,11 @@ export type AccessKeyProvider = WalletApi2CredentialProvider & { readonly tokenS
 export type AccessKeyReader = WalletApi2CredentialReader & { readonly tokenSource: AccessKeyTokenSource }
 
 /**
- * Codes with which the gateway (`scope_not_enabled`, `invalid_scope`) or nautilus's own
- * check of the token's scopes says the key lacks the "Read credential list" right.
+ * Codes with which the gateway says the key lacks the "Read credential list" right.
+ * nautilus's own `scope_not_requested` (the reader's token never asked for the scope) is a
+ * gateway bug, not the admin's to fix, so it stays an error.
  */
-const READ_NOT_ALLOWED = new Set(['scope_not_enabled', 'invalid_scope', 'scope_missing'])
+const READ_NOT_ALLOWED = new Set(['scope_not_enabled', 'invalid_scope'])
 
 /** Longest issuer DID, credential id, and format or store passed on from the wallet's metadata. */
 const MAX_ISSUER = 200

@@ -385,12 +385,14 @@ describe('WaltIdIntegration (wallet-api2 with an access key)', () => {
     assert.equal(credential.issuer!.length, 201)
   })
 
-  it('treats nautilus\'s own missing-scope refusal as not readable', async () => {
+  it('reports nautilus\'s own scope_not_requested as an error, not as a right the admin lacks', async () => {
     const { service, fake } = setup()
     fake.list = async () => {
-      throw new WaltIdWalletError('wallet/credentials', 'no read_credentials scope', undefined, { code: 'scope_missing' })
+      throw new WaltIdWalletError('credentials', 'the token source does not ask for the scope read_credentials', undefined, {
+        code: 'scope_not_requested'
+      })
     }
-    assert.equal((await service.listCredentials(SCOPE)).readable, false)
+    await assert.rejects(service.listCredentials(SCOPE), /does not ask for the scope read_credentials/)
   })
 
   it('ends the reader\'s token on shutdown too', async () => {
@@ -491,6 +493,19 @@ describe('list_credentials', () => {
     assert.equal('credentials' in data, false)
     assert.match(String(data.credentialDetails), /^the credential list could not be read: .*the gateway cannot be reached/)
     assert.equal((data.key as { id: string }).id, 'ak_01TEST')
+  })
+
+  it('shows the ids with the error when the reader never asked for read_credentials', async () => {
+    const { service, fake } = setup()
+    fake.list = async () => {
+      throw new WaltIdWalletError('credentials', 'the token source does not ask for the scope read_credentials', undefined, {
+        code: 'scope_not_requested'
+      })
+    }
+    const data = await listTool(service)()
+    assert.deepEqual(data.credentialIds, ['cred-1'])
+    assert.match(String(data.credentialDetails), /^the credential list could not be read: .*does not ask for the scope/)
+    assert.doesNotMatch(String(data.credentialDetails), /an admin turns on/)
   })
 
   it('fails only when the key scope cannot be read', async () => {
