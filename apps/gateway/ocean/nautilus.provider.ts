@@ -77,6 +77,10 @@ export class NautilusService implements NautilusProvider {
     return this.instance
   }
 
+  credentialProvider() {
+    return this.waltid.credentialProvider()
+  }
+
   walletAddress(): Promise<string> {
     return this.signer.getAddress()
   }
@@ -180,7 +184,7 @@ export class NautilusService implements NautilusProvider {
     }
     const allowInsecureTransport = c.ALLOW_INSECURE_HTTP
 
-    const credentials = this.waltid.credentialProvider()
+    const credentials = this.credentialProvider()
     const verificationProvider = c.VERIFICATION_RPC_URL
       ? new JsonRpcProvider(c.VERIFICATION_RPC_URL, c.CHAIN_ID, { staticNetwork: true, cacheTimeout: -1 })
       : undefined

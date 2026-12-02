@@ -104,6 +104,15 @@ role is needed instead of trying alternatives.
 
 ### Gaia-X
 
+- To configure or refresh `GAIAX_TRUSTED_ISSUERS` for Pontus-X, look up the relevant service
+  in deltaDAO's public registry. It groups service URLs by role, including registry,
+  compliance and registration notary. [Trusted issuers API](https://www.delta-dao.com/registry/v2/api/trusted-issuers)
+- For deltaDAO's `gx:LegalPerson` credential, read the current `issuer` from its published
+  credential and check that it matches the `id` in the listed registry service's DID document.
+  [Legal Person credential](https://www.delta-dao.com/registry/v2/api/registry-identity/legal-person) · [DID document](https://www.delta-dao.com/registry/v2/did.json)
+- Use the issuer DIDs selected for the deployment as a comma-separated value. For local
+  Compose, set it in `deploy/compose/.env`, recreate the gateway with its active Compose
+  files, and run `verify_gaiax_participant` to check readiness.
 - `list_credentials` shows which credentials the organisation's access key may present. An
   organisation admin manages the credentials and the key's scope on the wallet UI.
 - `verify_gaiax_participant` checks the organisation's own setup: the key works, may present,

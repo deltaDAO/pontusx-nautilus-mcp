@@ -1,0 +1,105 @@
+diff --git a/_esm/compute/index.js b/_esm/compute/index.js
+--- a/_esm/compute/index.js
++++ b/_esm/compute/index.js
+@@ -146,11 +146,42 @@
+     if (!environment.free)
+         throw new Error(`Compute environment ${environment.id} does not offer free jobs. Use compute() instead, or pick an environment whose 'free' options are set.`);
+     const policyServer = await resolvePolicies(node, inputs, consumerAddress, context.policySessions ?? new PolicySessionResolver({ logger }));
++    const datasets = inputs.filter((input) => !input.isAlgorithm).map(toComputeAsset);
++    const algorithm = toComputeAlgorithm(inputs.find((input) => input.isAlgorithm));
++    const resources = resolveResources(environment, config.resources, true);
++    let orders = {};
++    if (config.orderFreeInputs) {
++        const initializeResults = await initializeWithValidProviderFee(() => node.initializeCompute({
++            datasets, algorithm, resources, computeEnv: environment.id, consumerAddress,
++            validUntil: environment.free.maxJobDuration, policyServer,
++            output: config.output, queueMaxWaitTime: config.queueMaxWaitTime
++        }), (result) => inputs.map((input) =>
++            providerFeeToSend(matchInitializeResult(result, input, datatokenFor(input)))));
++        if (initializeResults.payment)
++            throw new Error('Free compute refused an escrow quote');
++        const fees = inputs.map((input) => quoteProviderFee(providerFeeToSend(
++            matchInitializeResult(initializeResults, input, datatokenFor(input)))));
++        if (fees.some((fee) => fee && fee.amount !== 0n))
++            throw new Error('Free compute refused a nonzero provider fee');
++        const settlements = await planOrders({
++            inputs, fees, initializeResults, signer, chainConfig: context.chainConfig,
++            consumer: environment.consumerAddress, logger, lookupPrevious: true
++        });
++        for (const { plan } of settlements) {
++            if (plan.kind !== 'order') continue;
++            const { pricing } = plan.request;
++            if (pricing.schema !== 'free' || BigInt(pricing.publishMarketFee.publishMarketFeeAmount) !== 0n)
++                throw new Error('Free compute requires a free service with zero publishing fees');
++        }
++        orders = await sendOrders(settlements);
++        for (const asset of [...datasets, algorithm])
++            asset.transferTxId = orders[orderKey(asset.documentId, asset.serviceId)];
++    }
+     const jobs = await node.freeComputeStart({
+         computeEnv: environment.id,
+-        datasets: inputs.filter((input) => !input.isAlgorithm).map(toComputeAsset),
+-        algorithm: toComputeAlgorithm(inputs.find((input) => input.isAlgorithm)),
+-        resources: resolveResources(environment, config.resources, true),
++        datasets,
++        algorithm,
++        resources,
+         metadata: config.metadata,
+         additionalViewers: config.additionalViewers,
+         output: config.output,
+@@ -158,7 +189,7 @@
+         queueMaxWaitTime: config.queueMaxWaitTime,
+         outputBucketId: config.outputBucketId
+     });
+-    return { jobs, environment };
++    return { jobs, environment, orders };
+ }
+ // #region inputs
+ async function resolveInputs(node, config) {
+@@ -427,6 +458,10 @@
+             serviceIndex: getServiceIndex(input.asset, input.serviceId),
+             initialized,
+             consumer,
++            ...(params.lookupPrevious ? {
++                did: input.asset.id,
++                service: { id: input.serviceId, timeout: getServices(input.asset).find((s) => s.id === input.serviceId)?.timeout }
++            } : {}),
+             maxProviderFee: ceilingFor([fees[index]]),
+             logger
+         });
+diff --git a/_types/@types/Compute.d.ts b/_types/@types/Compute.d.ts
+--- a/_types/@types/Compute.d.ts
++++ b/_types/@types/Compute.d.ts
+@@ -69,7 +69,7 @@
+  * Free compute. No order, no escrow, no payment token — but the environment must expose a
+  * `free` configuration, and its access list may restrict who can use it.
+  */
+-export type FreeComputeConfig = Omit<ComputeConfig, 'paymentToken' | 'maxJobDuration' | keyof ProviderFeeLimits | keyof EscrowPaymentLimits>;
++export type FreeComputeConfig = Omit<ComputeConfig, 'paymentToken' | 'maxJobDuration' | keyof ProviderFeeLimits | keyof EscrowPaymentLimits> & { orderFreeInputs?: boolean };
+ export interface ComputeStatusConfig {
+     /**
+      * The job's `<environmentHash>-<jobId>` id, as `compute()` and `freeCompute()` return
+diff --git a/_types/compute/index.d.ts b/_types/compute/index.d.ts
+--- a/_types/compute/index.d.ts
++++ b/_types/compute/index.d.ts
+@@ -67,7 +67,7 @@
+  * No orders, no escrow, no payment token — but the environment must expose a `free`
+  * configuration, and its access list may still restrict who may use it.
+  */
+-export declare function freeCompute(config: FreeComputeConfig, context: ComputeContext): Promise<Omit<ComputeResult, 'initializeResults' | 'orders'>>;
++export declare function freeCompute(config: FreeComputeConfig, context: ComputeContext): Promise<Omit<ComputeResult, 'initializeResults' | 'orders'> & { orders?: ComputeResult['orders'] }>;
+ /**
+  * Picks the compute environment.
+  *
+diff --git a/_types/Nautilus/Nautilus.d.ts b/_types/Nautilus/Nautilus.d.ts
+--- a/_types/Nautilus/Nautilus.d.ts
++++ b/_types/Nautilus/Nautilus.d.ts
+@@ -585,7 +585,7 @@
+     /** Starts a paid compute job: orders inputs, funds escrow, then starts. */
+     compute(config: ComputeConfig): Promise<ComputeResult>;
+     /** Starts a free compute job. No orders, no escrow, no payment token. */
+-    freeCompute(config: FreeComputeConfig): Promise<Omit<ComputeResult, 'initializeResults' | 'orders'>>;
++    freeCompute(config: FreeComputeConfig): Promise<Omit<ComputeResult, 'initializeResults' | 'orders'> & { orders?: ComputeResult['orders'] }>;
+     /**
+      * The status of a job, or `undefined` when the node does not know it.
+      *

@@ -25,6 +25,21 @@ const REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/
 /** A Keycloak username, user id or email; nothing that could forge a log line. */
 const ON_BEHALF_OF = /^[\p{L}\p{N}@._+:-]{1,256}$/u
 
+/** The gateway URI-encodes each field so delimiters in a username remain unambiguous. */
+function validCallerHeader(header: string): boolean {
+  if (ON_BEHALF_OF.test(header)) return true
+  const fields = /^sub=([^;]+);username=([^;]+)$/.exec(header)
+  if (!fields) return false
+  try {
+    return fields.slice(1).every((encoded) => {
+      const value = decodeURIComponent(encoded)
+      return value.length <= 256 && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value) && encodeURIComponent(value) === encoded
+    })
+  } catch {
+    return false
+  }
+}
+
 function pathOf(req: Request) {
   return req.originalUrl.split('?')[0]
 }
@@ -89,7 +104,7 @@ export class SignerAuthGuard implements CanActivate {
     }
 
     const onBehalfOf = req.headers['x-on-behalf-of']
-    if (onBehalfOf !== undefined && (typeof onBehalfOf !== 'string' || !ON_BEHALF_OF.test(onBehalfOf)))
+    if (onBehalfOf !== undefined && (typeof onBehalfOf !== 'string' || !validCallerHeader(onBehalfOf)))
       throw new BadRequestException('malformed X-On-Behalf-Of header')
 
     req.callContext = { requestId, clientId, onBehalfOf: onBehalfOf || undefined }
