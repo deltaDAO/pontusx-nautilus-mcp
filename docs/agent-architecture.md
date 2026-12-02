@@ -4,7 +4,7 @@ Status: draft for the G0 review (threat model sign-off), 2026-10-29.
 
 Session tokens (wallet access tokens, ocean-node JWT) are kept **in worker memory only**, never in Postgres, so the database holds no live credential.
 Scope: letting AI agents publish and consume Ocean Enterprise assets through
-`@deltadao/nautilus` 2.0.0-beta.4, against nodes with the native SSI module (pontusx-node:
+`@deltadao/nautilus` 2.0.0-beta.5, against nodes with the native SSI module (pontusx-node:
 ocean-node with walt.id verifier-api2). The customer:
 
 - signs users in with its existing Keycloak,
@@ -95,7 +95,7 @@ needed here.
 
 ### 1.5 Gaia-X participant credentials
 
-What nautilus supports (2.0.0-beta.4):
+What nautilus supports (2.0.0-beta.5):
 - It opens an SSI session at the node (`ssiInitiate`) for every service gated by an
   `SSIpolicyV2` entry and presents through `WalletApi2CredentialProvider` (OpenID4VP 1.0,
   DCQL) from walt.id wallet-api2, with an access key (`withAccessKey`). Nodes with a policy
@@ -106,8 +106,10 @@ What nautilus supports (2.0.0-beta.4):
   the credentials behave like bearer tokens.
 
 Credentials are imported and managed on the organisation's wallet UI. An access key cannot
-import, list or export credential documents: it reads its own scope (`GET auth/account`:
-wallet, rights, credential ids), presents the listed credentials and signs DDOs with a publisher address proof.
+import or export credential documents: it reads its own scope (`GET auth/account`: wallet,
+rights, credential ids) and presents. For publication it signs DDOs with a publisher address proof. With the optional `read_credentials` right it also
+lists the metadata of the credentials in its scope (`GET wallet/{walletId}/credentials`:
+id, format, issuer, store, added; no subject, label or content), with a token of its own.
 
 ### 1.6 Licensing (resale)
 
@@ -147,7 +149,7 @@ Each rule and how it is enforced:
 | --- | --- |
 | Secrets are entered by a human, outside the agent | URL-mode elicitation to the gateway's secret page. No tool takes a secret value as an argument: tool input schemas reject fields that look like secrets, and `headers` values must be `{ secretRef }` |
 | Secrets are resolved only where they are used | `SecretResolver` runs only in the queue worker, right before nautilus encrypts the file object through the node |
-| Nothing secret is returned | `list_secrets` returns metadata only (id, purpose, allowed origins, created). `access_asset` delivers into Nextcloud and returns a path, never the signed URL. `list_credentials` returns the credential ids in the access key's scope, never a credential. Share passwords, node JWTs, the access key and its tokens never leave their module (nautilus holds the key and the tokens) |
+| Nothing secret is returned | `list_secrets` returns metadata only (id, purpose, allowed origins, created). `access_asset` delivers into Nextcloud and returns a path, never the signed URL. `list_credentials` returns the credentials in the access key's scope as ids, or with `read_credentials` as wallet-api2's metadata (id, format, issuer, store, added; no subject or label), never a credential. Share passwords, node JWTs, the access key and its tokens never leave their module (nautilus holds the key and the tokens) |
 | A safety net for anything missed | **Output guard** on every tool result and error. It redacts (a) every secret value resolved or created in that process (the values are kept only in process memory, for 24 h, so they can be matched; credentials from the configuration, such as an inline `PONTUSX_ACCESS_KEY`, for the life of the process), (b) JWT/JWS patterns, (c) `Authorization`/`Bearer`/`DPoP`/`Basic` values and wallet access keys and tokens (`pxk_`, `pxt_`, also inside a word and base64-encoded), (d) credentials inside URLs (`user:pass@`, `signature=`, `token=`). Each redaction is audited as an event |
 | Logs and the audit trail never hold secrets | pino redaction paths plus the same guard on audit args; nautilus's redacting logger; `NAUTILUS_DEBUG` off |
 | Tested | The G2 suite plants canary secrets and fails if any tool result, error, job result, audit query or log line contains one |
@@ -217,7 +219,7 @@ organisation issues an access key on the wallet UI's Access keys page: acting fr
 organisation wallet of the signer's address, with **Sign DDOs** (`sign_ddo`) and
 **Present as the organisation** for its `did:web` issuer. Enable **Present credentials** for
 the credentials the agents need (plus "answer unbound requests" for today's Gaia-X sessions),
-and set an IP allowlist and an expiry. The key is mounted into the gateway as a file. nautilus
+optionally enable “Read credential list”, and set an IP allowlist and an expiry. The key is mounted into the gateway as a file. nautilus
 exchanges it for 10-minute access tokens bound by DPoP to a key that exists only in the
 worker's memory, renews them, and reads the file again when the key is refused, so a
 rotated key needs no restart. Before rollout, replace a presentation-only key in the mounted

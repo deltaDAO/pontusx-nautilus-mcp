@@ -2,7 +2,7 @@
 
 An [MCP](https://modelcontextprotocol.io) server that lets AI agents (Claude, or any other
 MCP host) search, publish, buy and run compute on Ocean Enterprise assets through
-[nautilus](https://github.com/deltaDAO/nautilus) (`@deltadao/nautilus` 2.0.0-beta.4), on
+[nautilus](https://github.com/deltaDAO/nautilus) (`@deltadao/nautilus` 2.0.0-beta.5), on
 behalf of the people in an organisation.
 
 A user connects their agent to the gateway and signs in with the organisation's Keycloak.
@@ -76,8 +76,8 @@ approve in the browser before anything is signed or paid.
 | `list_compute_envs` | `ocean:read` | Compute-to-Data environments of the node, with resources, fees and queue state. |
 | `get_compute_status` | `ocean:read` | Status and result list of a compute job started by the organisation wallet. |
 | `nextcloud_browse` | `ocean:read` | Lists the Nextcloud publish folder (metadata only). |
-| `list_credentials` | `ocean:read` | What the organisation's wallet access key may present: credential ids in its scope, the wallet it acts from, its rights and expiry. |
-| `verify_gaiax_participant` | `ocean:read` | Checks that the access key can present for Gaia-X gated assets and returns pass/fail checks. |
+| `list_credentials` | `ocean:read` | What the organisation's wallet access key may present: the credentials in its scope (issuer, format and store with "Read credential list", else their ids), the wallet it acts from, its rights and expiry. |
+| `verify_gaiax_participant` | `ocean:read` | Checks that the access key can present for Gaia-X gated assets and returns `ok` (no check failed), a summary and checks with status pass, fail, warn, info or skipped. With "Read credential list" an informational check compares the issuers the wallet stored with `GAIAX_TRUSTED_ISSUERS`: warn when none is trusted, info (never pass) when one is; it never decides `ok`. |
 | `request_secret` | `ocean:publish` | Asks the user to enter a secret on a gateway page; returns a `secretRef`. |
 | `list_secrets` | `ocean:publish` | The user's secret references with status and allowed origins (never values). |
 | `publish_asset` | `ocean:publish` | **confirm.** Publishes a Nextcloud file or URL as an asset with an access or compute service, free or fixed price. |
@@ -317,6 +317,14 @@ has no rights; turn on only these:
 - Enable both **Sign DDOs** (`sign_ddo`) and **Present as the organisation** for publish and
   edit. The organisation wallet signs as its `did:web` issuer after the chain signer supplies
   the publisher's address proof.
+- Optionally **Read credential list**: `list_credentials`, `verify_gaiax_participant` and the
+  admin page then show each credential's issuer, format and store as the wallet stored them,
+  and the self-check compares those issuers with `GAIAX_TRUSTED_ISSUERS` (informational: the
+  verifier checks the credential itself). An issuer that is not a plain DID or https URL is
+  shown as "unusual issuer omitted", so free text from the wallet never reaches the agent.
+  It reveals metadata only (no credential, subject or label).
+  Without it they show the credential ids. The gateway reads with a separate token, so
+  presenting never depends on this right.
 - An **IP allowlist** with the cluster's egress addresses, and an expiry.
 
 The wallet UI shows the key once. Store it in the Secret straight away. Before upgrading a
@@ -326,8 +334,9 @@ rerun `init-secrets.sh`). Keep the old key valid during the switch, then revoke 
 the upgraded gateway uses the replacement. The gateway names the Keycloak user of
 each job (`sub`) to the wallet as `X-Access-Key-Actor`, so the key's activity on the wallet UI
 shows who caused a presentation; the wallet records it as claimed, not verified. The
-gateway's `/admin/credentials` page and the `list_credentials` tool show the key's scope; the
-credentials themselves are managed on the wallet UI.
+gateway's `/admin/credentials` page and the `list_credentials` tool show the key's scope (and,
+with "Read credential list", each credential's issuer, format and store); the credentials
+themselves are managed on the wallet UI.
 
 **1. Keycloak (existing realm).** Create the three clients, four client roles and the
 audience mappers, either with the CLI (temporary admin credentials, revoke them afterwards):

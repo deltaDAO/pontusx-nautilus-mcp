@@ -149,6 +149,44 @@ export function outsideValidity(credentialData: unknown, now = Date.now()): bool
   return until.some((time) => time <= now) || from.some((time) => time > now)
 }
 
+/**
+ * A string the wallet stored, not verified by anyone (a credential's issuer, id, format),
+ * as one short line for the agent and the admin page: control and format characters become
+ * spaces, runs of white space one space, and the result is cut to `max` characters with `…`.
+ * A cleaned issuer that differs from the stored one no longer matches GAIAX_TRUSTED_ISSUERS.
+ */
+export function untrustedText(value: string, max: number): string {
+  const line = value
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return line.length > max ? `${line.slice(0, max)}…` : line
+}
+
+/** What an issuer the wallet stored becomes when it is not a plain DID or https URL. */
+export const UNUSUAL_ISSUER = 'unusual issuer omitted'
+
+/** Longest stored issuer passed on as it is. */
+const MAX_ISSUER = 200
+
+/**
+ * A DID (`did:web:registry.lab.gaia-x.eu:v2`, `did:web:example.com%3A8443:org`, `did:key:z6Mk…`,
+ * `did:jwk:eyJ…`, optionally with a `#fragment`) or an https URL, from a strict character set:
+ * no white space, quotes, brackets or other punctuation an instruction would need.
+ */
+const DID_ISSUER = /^did:[a-z0-9]+(?::[A-Za-z0-9._%-]+)+(?:#[A-Za-z0-9._%-]+)?$/
+const URL_ISSUER = /^https:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?(?:\/[A-Za-z0-9._~%/-]*)?$/
+
+/**
+ * An issuer the wallet stored, as the agent, the self-check and the admin page see it: as it
+ * is when it is a DID or an https URL of at most 200 characters (`DID_ISSUER`, `URL_ISSUER`),
+ * otherwise `UNUSUAL_ISSUER`, so free text in the wallet's metadata never reaches the model.
+ * An omitted issuer matches no entry of GAIAX_TRUSTED_ISSUERS.
+ */
+export function displayIssuer(issuer: string): string {
+  return issuer.length <= MAX_ISSUER && (DID_ISSUER.test(issuer) || URL_ISSUER.test(issuer)) ? issuer : UNUSUAL_ISSUER
+}
+
 /** Issuer trust: the issuer DID must be listed exactly (no prefix or host matching). */
 export function issuerTrusted(issuer: string | undefined, trustedIssuers: readonly string[]): boolean {
   return !!issuer && trustedIssuers.includes(issuer)

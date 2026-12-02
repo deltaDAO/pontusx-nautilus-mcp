@@ -30,7 +30,7 @@ as unmodified upstream images for local testing only.
 | @chainsafe/libp2p-noise | 17.0.0 | Apache-2.0 OR MIT | https://github.com/ChainSafe/js-libp2p-noise |
 | @chainsafe/libp2p-yamux | 8.0.1 | Apache-2.0 OR MIT | https://github.com/ChainSafe/js-libp2p-yamux |
 | @chainsafe/netmask | 2.0.0 | MIT |  |
-| @deltadao/nautilus | 2.0.0-beta.4 | Apache-2.0 | https://github.com/deltaDAO/nautilus |
+| @deltadao/nautilus | 2.0.0-beta.5 | Apache-2.0 | https://github.com/deltaDAO/nautilus |
 | @digitalbazaar/http-client | 4.4.0 | BSD-3-Clause | https://github.com/digitalbazaar/http-client |
 | @dnsquery/dns-packet | 6.1.1 | MIT | https://github.com/dnsquery/dns-packet |
 | @ecies/ciphers | 0.2.6 | MIT | https://github.com/ecies/js-ciphers |
@@ -5415,7 +5415,7 @@ license applies.
 
 - @chainsafe/libp2p-noise@17.0.0: Apache-2.0 OR MIT
 - @chainsafe/libp2p-yamux@8.0.1: Apache-2.0 OR MIT
-- @deltadao/nautilus@2.0.0-beta.4: Apache-2.0
+- @deltadao/nautilus@2.0.0-beta.5: Apache-2.0
 - @libp2p/bootstrap@12.0.36: Apache-2.0 OR MIT
 - @libp2p/circuit-relay-v2@4.2.17: Apache-2.0 OR MIT
 - @libp2p/crypto@5.2.0: Apache-2.0 OR MIT

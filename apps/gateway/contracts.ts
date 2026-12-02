@@ -351,6 +351,29 @@ export interface AccessKeyScope {
   unboundRequests: boolean
 }
 
+/**
+ * One credential the access key may present, as wallet-api2 lists it to an access token
+ * (`GET wallet/{walletId}/credentials`): metadata only, never the credential, its subject or
+ * its label. The values are what the wallet stored at import, not verified by anyone: they
+ * reach the agent cut to one short line each (`untrustedText`); an issuer that is not a plain
+ * DID or https URL reaches it as `unusual issuer omitted` (`displayIssuer`).
+ */
+export interface CredentialMetadata {
+  id: string
+  format: string
+  issuer?: string
+  /** `org` (the organisation's store) or `wallet` (the wallet's own). */
+  store?: string
+  addedAt?: string
+}
+
+/**
+ * The credential list of the access key. `readable: false` when the key lacks the
+ * "Read credential list" right (`read_credentials`); then only the ids of `keyScope()` are
+ * known, and `reason` says why.
+ */
+export type CredentialListing = { readable: true; credentials: CredentialMetadata[] } | { readable: false; reason: string }
+
 export interface WaltIdService {
   /**
    * Credential provider for nautilus: presents from wallet-api2 with the organisation's
@@ -359,7 +382,35 @@ export interface WaltIdService {
   credentialProvider(): CredentialProvider
   /** What the access key may do. */
   keyScope(): Promise<AccessKeyScope>
+  /**
+   * Issuer, format and store of the credentials in `scope` (from `keyScope()`), when the key
+   * may read them. Only credentials still in that scope are listed, and a scope with other
+   * credentials reads the list again, so the list never outlives the scope it was read for.
+   */
+  listCredentials(scope: Pick<AccessKeyScope, 'keyId' | 'credentialIds'>): Promise<CredentialListing>
   health(): Promise<{ ok: boolean; detail: string }>
+}
+
+/**
+ * The result of one participant check. `pass` and `fail` decide the report's `ok`; `warn` is
+ * a finding that does not (an informational check, for example one on unverified wallet
+ * metadata); `info` is an informational result that is no finding and no evidence either,
+ * never counted as `pass`; `skipped` means not checked, with the reason in `detail`.
+ */
+export type CheckStatus = 'pass' | 'fail' | 'warn' | 'info' | 'skipped'
+
+export interface ParticipantCheck {
+  name: string
+  status: CheckStatus
+  detail: string
+}
+
+export interface ParticipantReport {
+  /** No check failed: every check that was run and decides readiness passed. */
+  ok: boolean
+  /** One line: counts per status, and the names of the failed, warned, info and skipped checks. */
+  summary: string
+  checks: ParticipantCheck[]
 }
 
 export interface GaiaXPresetInput {
@@ -371,5 +422,5 @@ export interface GaiaXService {
   /** Applies the Gaia-X gate (types, trusted issuers, signature policy, allow list) to an AssetBuilder. */
   applyPreset(builder: unknown, input: GaiaXPresetInput): void
   /** Checks that the organisation's access key can present Gaia-X credentials. */
-  verifyOwnParticipant(): Promise<{ ok: boolean; checks: Array<{ name: string; ok: boolean; detail: string }> }>
+  verifyOwnParticipant(): Promise<ParticipantReport>
 }

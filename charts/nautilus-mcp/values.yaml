@@ -153,6 +153,9 @@ gateway:
     # unbound Gaia-X (jwt_vc_json) requests, and turn it off once they send bound requests.
     # Replace presentation-only keys in this Secret before rollout. Revoke the old key
     # once the upgraded gateway uses the replacement.
+    # Optionally "Read credential list" (issuers in list_credentials and the Gaia-X check).
+    # Rotate by updating the Secret; the gateway re-reads the file when the wallet refuses
+    # the key.
     PONTUSX_ACCESS_KEY: { name: "", key: "" }
 
   # Extra plain env entries (name/value or valueFrom). Do not put secrets here.
