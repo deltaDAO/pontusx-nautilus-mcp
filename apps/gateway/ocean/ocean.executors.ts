@@ -340,11 +340,15 @@ export class OceanExecutors {
     }
     if (input.addTags?.length) builder.addTags(input.addTags)
     if (input.addAllowedAddresses?.length) builder.addCredentialAddresses(CredentialListTypes.ALLOW, input.addAllowedAddresses)
-    if (input.removeAllowedAddresses?.length)
+    if (input.removeAllowedAddresses?.length) {
       builder.removeCredentialAddresses(CredentialListTypes.ALLOW, input.removeAllowedAddresses)
+    }
+    const updated = builder.build()
+    if (input.removeAllowedAddresses?.length && !allowedAddressesOf(updated.ddo.credentials).length)
+      throw new OceanToolError('the allow list would become empty')
     let result: PublishResponse
     try {
-      result = await nautilus.edit(builder.build(), { waitForIndexer: INDEXER_WAIT })
+      result = await nautilus.edit(updated, { waitForIndexer: INDEXER_WAIT })
     } catch (error) {
       const published = (error as { published?: PublishResponse }).published
       if (!published) throw concise('edit', error)

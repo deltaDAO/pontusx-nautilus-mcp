@@ -4,7 +4,8 @@ import type { AssetBuilder } from '@deltadao/nautilus'
 import type { JobRecord } from '../contracts.js'
 import type { NautilusService } from './nautilus.provider.js'
 import { OceanExecutors } from './ocean.executors.js'
-import type { EditInput } from './ocean.schemas.js'
+import { editInputSchema, type EditInput } from './ocean.schemas.js'
+import { allowedAddressesOf } from './ocean.tools.js'
 
 const address = '0x' + '1'.repeat(40)
 const did = 'did:ope:dataset'
@@ -40,4 +41,12 @@ test('a participant-only edit requires both the address rule and the participant
   const ddo = await edit({ verifiedAccess: 'Gaia-X Participant' })
   assert.equal(ddo.credentials.match_allow, 'all')
   assert.deepEqual(ddo.credentials.allow?.map(entry => entry.type), ['address', 'SSIpolicyV2'])
+})
+
+test('one edit removes wildcard access and grants the explicit confirmed list', async () => {
+  const changes = editInputSchema.parse({ did, addAllowedAddresses: [address], removeAllowedAddresses: ['*'] })
+  const ddo = await edit(changes, ['*'])
+  assert.deepEqual(allowedAddressesOf(ddo.credentials), [address])
+  await assert.rejects(() => edit({ removeAllowedAddresses: ['*'] }, ['*']), /allow list would become empty/)
+  assert.equal(editInputSchema.safeParse({ did, addAllowedAddresses: ['*'] }).success, false)
 })
