@@ -1,102 +1,103 @@
-Norderstedt sensor data | Live demo presenter script
+Norderstedt sensor data | Live demo recipe
 
-Opening question for the audience
-What was the highest temperature measured in Norderstedt, and when did the
-station record it? First analyze a downloaded file. Then ask a remote node
-the same question using an approved application and compare the answers.
+Audience question
+What was the highest temperature measured in Norderstedt, and when did the station record it? Answer first from a delivered CSV. Then run the analysis remotely and compare the results.
 
-Paste this into Codex to start a fresh live run:
-“Run the seven steps in demo/norderstedt-recipe.txt with me, starting at step 1.
-Pause after each step so I can show the audience what happened. For every write,
-give me the fresh admin approval link and wait. Use the DIDs and job IDs returned
-in this run. After each publication, show its portal link.”
+Presenter prompt to paste into a new chat
 
-1. Show the source and identify the participant
-   Open the exact revision of the CSV used in the verified run:
-   https://raw.githubusercontent.com/deltaDAO/files/3dbed2322b4f2a5d70178e03f24fd1c15576e887/example_datasets/example_sensor_data.csv
-   Point out sensor_id, timestamp and temperature_celsius. Ask Codex to run
-   whoami, verify_gaiax_participant and list_compute_envs. Show the publisher,
-   the credential check and the free, network-isolated compute environment.
+“Confirm the Nautilus MCP is running. Use the attached norderstedt-recipe.txt to run its seven numbered steps with me, starting at step 1. Pause after each numbered step for the audience. For every gateway write, show the fresh admin approval link and wait for me to approve in the browser. After I say ‘approved’ or ‘continue’ at an approval pause, check the job status. Use identifiers returned in this run. Show each publication’s portal and public DDO links as soon as it is indexed. Use the configured ocean-publisher Nextcloud account to read this run’s delivered CSV and result archive from the exact inbox paths returned by the gateway.”
 
-2. Publish the download dataset and its access policy
-   Ask Codex to publish the CSV as “Norderstedt weather observations — download
-   demo” with an access service and a fixed price of 1 devEURAU. Use these
-   settings for both dataset publications:
-     Author and copyright holder: deltaDAO AG
-     License: https://creativecommons.org/publicdomain/zero/1.0/legalcode.txt
-     Participant credential: https://delta-dao.com/.well-known/40_gx_legalperson_deltaDAO.jwt
-     Tag: cooperants
-     Allowed ETH addresses: all
-     Verified access: Gaia-X Participant
-     Order validity: 600 seconds
-   Open the confirmation as admin and show the terms before approving. Poll
-   get_job, open the returned DID in the portal and inspect the indexed DDO.
-   Show the access service, the wildcard address alongside the participant
-   requirement, and the SSI wallet proof (issuer did:web:delta-dao.com, PS256).
+Presenter controls
+At a numbered-step pause, “continue” starts the next step. At an approval pause, the gateway’s job status determines whether the write can proceed. If it still says awaiting_confirmation, wait. Poll a running job until it returns a result or an error. For any retry or correction that creates a write, give its own approval link and wait again. Keep every gateway job ID for the final audit, including failed, pending, corrected and superseded requests. Keep the node job ID separately for compute status and result delivery.
 
-3. Discover, download and independently analyze the CSV
-   Ask Codex to search_assets for Norderstedt, match the DID from step 2 and
-   inspect it with get_asset. Call access_asset on its access service. Show
-   the order price, approve and follow get_job to the Nextcloud inbox.
-   Ask: “Read the delivered CSV. Filter for WS_Norderstedt_01, calculate the
-   maximum temperature, and show every timestamp tied for that maximum.”
-   Show the downloaded rows and keep this answer on screen for step 6.
+1. Show the data and identify the participant
 
-4. Publish the application and the compute-only dataset
-   Show demo/temperature_max_finder.py. It reads a CSV from /data/inputs and
-   writes temperature-maximum.json. Use the tested application source:
-   https://fuchsia-characteristic-haddock-378.mypinata.cloud/ipfs/QmZfu4UNkAZ1trPTH7FVExsEAW3dzZu4QFKz2MjNku2R6C
-   Ask Codex to publish Temperature Max Finder as type algorithm, with a free
-   access service for the demo wallet and compute environment consumer address.
-   Use Python, version 1.0, entrypoint 'python $ALGO', image python:3.13-slim,
-   checksum sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7.
-   Approve, wait for indexing and copy its algorithm DID.
-   Publish the step 1 CSV again as “Norderstedt weather observations — compute
-   demo”. Use a single free compute service, the dataset policy from step 2,
-   and trustedAlgorithmDids containing only the new algorithm DID. Approve.
-   In the indexed DDO, show the service type, algorithm DID, file and container
-   checksums, and that raw algorithms and network access are disabled.
+Open the pinned CSV and display the first two observations with sensor_id, timestamp and temperature_celsius. Preserve timestamps exactly as recorded.
+https://raw.githubusercontent.com/deltaDAO/files/3dbed2322b4f2a5d70178e03f24fd1c15576e887/example_datasets/example_sensor_data.csv
+
+Run whoami, verify_gaiax_participant and list_compute_envs. Show the signed-in user, publish role, network and payment token. Report the consumer-wallet checks by their actual status, including warnings and skipped checks. Explain any issuer mismatch in the wallet’s stored metadata. Publisher identity is checked in step 7.
+Select the available free, network-isolated environment. Retain its full ID and consumer address. Pause.
+
+2. Publish the download dataset
+
+Use these terms at creation for ALL THREE publications, including the algorithm.
+
+  author and copyrightHolder    deltaDAO AG
+  licenseName                   Creative Commons Zero - CC0
+  license                       https://creativecommons.org/publicdomain/zero/1.0/legalcode.txt
+  participantCredentialUrl      https://delta-dao.com/.well-known/40_gx_legalperson_deltaDAO.jwt
+  tags                          ["cooperants"]
+  allowedAddresses              ["*"]
+  verifiedAccess                Gaia-X Participant
+  timeoutSeconds                600
+
+Call publish_asset with the pinned CSV, name “Norderstedt weather observations — download demo”, type dataset, one access service and a fixed price of 1 devEURAU.
+
+Use this publication sequence for every asset:
+  a. Inspect the prepared job summary against the requested terms. Before approval, disclose any omitted field or conflicting value. The gateway omitted tags from the summaries in the previous demo. An omitted field stays unverified until indexing.
+  b. Show the fresh admin link and publication job ID. Wait for browser approval. Poll get_job and retain the DID and transaction hashes it returns.
+  c. Wait for indexing and show both links using that asset’s actual DID:
+       Portal       https://portal.delta-dao.com/asset/<DID>
+       Public DDO   https://node.cloud.delta-dao.com/api/aquarius/assets/ddo/<DID>
+  d. Inspect get_asset and the raw DDO credentialSubject. Keep the service ID. Verify service type, price, timeout, attribution, tags, metadata.providedBy, license.name, licenseDocuments[0].mirrors[0].url and the indexed document SHA-256. Show credentials.match_allow="all", the wildcard address and the Gaia-X compliance requirement, including its minimum label. Show the DDO issuer, proof algorithm and key ID as returned.
+  e. If indexed metadata conflicts with the request, identify the mismatch. Give any correction its own approval link, then check the indexed fields again. Preserve the license document when correcting its display name.
+
+Pause after showing the download dataset.
+
+3. Discover, order and independently analyze the delivered CSV
+
+Run search_assets for Norderstedt. Match the exact step 2 DID and inspect its access service with get_asset. Call access_asset with that DID and service ID. Show the current order price, provider fee, publish-market fee, total and inbox destination. The previous run quoted 1.002 devEURAU. Use the live quote.
+
+Show the fresh admin link and wait. Poll get_job. Keep the gateway job ID, order transaction and exact result.deliveredTo path. The destination folder alone does not identify the delivered file. Filenames can have suffixes.
+
+Read the delivery using the configured ocean-publisher Nextcloud account. The gateway can report successful delivery while nextcloud_browse only lists metadata in the publish folder. Use an authenticated, read-only WebDAV GET for the exact delivered path:
+  <configured Nextcloud base URL>/remote.php/dav/files/ocean-publisher/<URL-encoded path>
+Encode the path segments and preserve the slashes. The demonstrated local deployment reached Nextcloud from its running gateway container using its configured service-account credential. Use the current deployment’s account configuration without displaying credentials or authorization headers. If inbox access is unavailable, ask for a link to the delivered file or an attachment from that inbox.
+
+Parse the delivered CSV, filter sensor_id exactly to WS_Norderstedt_01 and parse temperature_celsius numerically. Count the station’s observations. Display the maximum and every timestamp tied for it. Keep this independent result for steps 6 and 7. Pause.
+
+4. Publish Temperature Max Finder, then the compute-only dataset
+
+Show demo/temperature_max_finder.py from the application repository or open the pinned source:
+https://fuchsia-characteristic-haddock-378.mypinata.cloud/ipfs/QmZfu4UNkAZ1trPTH7FVExsEAW3dzZu4QFKz2MjNku2R6C
+Compare the pinned bytes with the local script when available. Verify the pinned source SHA-256:
+1f8cbda3a5581bdcb0f2068a17de938f4862c9c77e6f2923231a83be0e29c346
+
+The algorithm reads one CSV from /data/inputs, counts observations across its input, keeps every station and timestamp tied for the maximum and writes /data/outputs/temperature-maximum.json.
+
+Publish “Temperature Max Finder” as an algorithm with one free access service and all step 2 terms. Supply language Python, version 1.0, entrypoint 'python $ALGO' (literal), image python, tag 3.13-slim and runtime image digest:
+sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+
+Follow the publication sequence in step 2. Wait for approval, show both indexed links and verify the runtime fields. Keep the algorithm DID and its access service ID.
+
+Then publish the pinned CSV as “Norderstedt weather observations — compute demo”, type dataset, with one free compute service and all step 2 terms. Set trustedAlgorithmDids to a list containing only the algorithm DID just returned. Give this publication a separate approval link and wait. Show both indexed links and verify the shared terms again.
+
+In the raw compute service, show its service ID, the trusted algorithm DID and service ID, filesChecksum, containerSectionChecksum, allowRawAlgorithm=false and allowNetworkAccess=false. Compare filesChecksum with the verified Python source SHA-256. The container-section checksum identifies the published configuration. The runtime image digest identifies the image. Pause before starting compute.
 
 5. Run the remote computation
-   Ask Codex to call start_compute with the new compute dataset and algorithm
-   DIDs, the free computeEnv from step 1 and free=true. Show the quote and
-   approve. The verified run quoted zero for both orders and compute resources;
-   new on-chain orders require gas. Poll get_job for the node job ID, then
-   get_compute_status using that node ID until outputs.tar is available.
 
-6. Reveal and compare the result
-   Ask Codex to call get_compute_result, show its delivery approval and approve.
-   Follow get_job, open the delivered archive from the Nextcloud inbox and read
-   temperature-maximum.json. Compare the observation count, maximum, station
-   and every tied timestamp with the independent analysis from step 3.
-   Verified answer: 138 observations, 13.8 °C at WS_Norderstedt_01 on
-   2025-04-08 at 13:40, 13:50, 14:00 and 14:10.
+Call start_compute with this run’s dataset DID and compute service ID, algorithm DID and access service ID, selected environment ID and free=true. Use the free environment defaults. Show both order amounts, node fees and escrow ceiling, payment-token total in devEURAU and separate estimated network gas in ETH.
 
-7. Show the audit trail
-   Ask Codex to run audit_query for each gateway job ID from this run. Show
-   requested, confirmed and succeeded in order for publication, compute start
-   and result delivery. Link the start job to its order transaction hashes and
-   node job ID, then show that same node ID on the delivery record. Finish
-   with the delivered result beside the independently calculated answer.
+Show the fresh admin link and wait. Poll get_job. Record the gateway compute-start job ID, all order transaction hashes and the full node job ID. Use the node job ID with get_compute_status until outputs.tar appears, or report a terminal failure. Show the actual status code and text, finished flag, archive index and byte count. “Job settling” can appear with finished=true and an available archive. Pause before requesting delivery.
 
-Portal links from the verified run
-Download dataset: https://portal.delta-dao.com/asset/did:ope:e275b0d72c5343016f586158c1af20bcb59e004d1709baafcc41ad936371f9cd
-Temperature Max Finder: https://portal.delta-dao.com/asset/did:ope:07638ad3b29c1756bd0acaddec0aa1d031b536929ac41ef65de1e14aece0909e
-Compute-only dataset: https://portal.delta-dao.com/asset/did:ope:8e2395869656dd4cfdba707a17b49548b401210cbe1e5ead498492c3eceb7855
+6. Deliver the archive and reveal the comparison
 
-Verified demo run, 2026-12-02
+Call get_compute_result with the full node job ID and the index actually returned for outputs.tar. Show the fresh delivery approval link, delivery job ID, archive size and destination. Wait for approval and poll get_job. Record the returned node job ID and exact result.deliveredTo archive path.
 
-The delivered temperature-maximum.json matched the downloaded CSV across all
-138 observations, including the station and all four timestamps listed in step 3.
-Nextcloud file: Data Space - Inbox/admin/compute-124e98a0f3b4-outputs.tar
-Archive SHA-256: 9fd4325f9f6324dc4611b320ff84c314881cd1b236a5a2ed7f26442bb920ac20
-Ocean node job: 0x0fa54ff4a17675f43b501ecc58c8598887fb5ded4aff647d9e95eaca873fa693-c4b96c7acf34141f27994157f0f0523b6ba6744451099b4c45c9124e98a0f3b4
-Compute order transaction hashes:
-  0xde81b589a222fa104f4385f3e44002922a434cc4cad0a5bb0eefe03025a673b9
-  0xa2faac0a40500be954db34ec8bcc92342681d723ea35bc8264e38c5c8205a9b5
+Use the ocean-publisher account and the same inbox read method as step 3. Read the actual delivered archive, confirm its byte count against the node result and read temperature-maximum.json inside it. Display observations, maximum_celsius and every sensor_id and timestamp in matches.
 
-Operation            Gateway job ID                         Audit sequence (requested / confirmed / succeeded)
-Publish application  c99103f0-ae7a-419a-bdc3-039515147693   338 / 340 / 350
-Publish dataset      a97aaead-e4d6-4751-b818-46551e193e0a   352 / 354 / 364
-Start compute        307fdd1b-33d6-43dc-9caa-eb86998e17e7   369 / 372 / 377
-Deliver result       2b8a3c6f-2b4b-43cb-acf2-f6be0edeb31a   383 / 385 / 386
+Show the independent CSV calculation and delivered remote result side by side for observation count, station ID, maximum Celsius temperature and every tied timestamp. Report any difference, including extra stations or ties. The CSV calculation filters to the named station, while the application processes the whole input.
+
+Presenter cross-check after both live calculations: the pinned input previously yielded 138 observations, station WS_Norderstedt_01 and 13.8 °C on 2025-04-08 at 13:40:00, 13:50:00, 14:00:00 and 14:10:00. Pause.
+
+7. Show the audit trail and verify all three publisher records
+
+Run audit_query for every gateway job ID collected during this run. A clean run has six gateway jobs: three publications, one CSV order, one compute start and one result delivery. Include any additional requests, edits and retries. Use job events to show the operation, full job ID and sequence numbers for requested → confirmed → succeeded, or its actual outcome. Recheck previously pending requests.
+
+Link the compute-start gateway job to its order transaction hashes and full node job ID. Show that same node job ID on the delivery record alongside its result index and actual archive path.
+
+Open each run-specific public DDO and read credentialSubject.metadata.providedBy. Show one row each for the download dataset, Temperature Max Finder and compute-only dataset, with the exact indexed URL, DDO link and signed legal-person subject. Follow each distinct URL. When the three URLs match, verify the shared presentation once and map the result to all three rows.
+
+Identify the gx:LegalPerson subject name, location, issuer DID and validity dates. Verify the presentation signature and every embedded credential signature against its issuer’s published DID assertion keys. Check the key ID, signature algorithm, assertion-method authorization and validity dates against the actual run date. Report signature results, time validity, revocation status and independent clearing-house checks separately. If a credential has no credentialStatus field, state that revocation remains unverified. Report whether a clearing-house check was performed.
+
+Finish with the independent CSV and delivered remote results side by side. Pause for the audience.

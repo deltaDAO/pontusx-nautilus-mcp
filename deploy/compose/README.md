@@ -73,8 +73,6 @@ Ask the agent to **list its authenticated MCP tools**, run `whoami`, `verify_gai
 
 ## 5. Run the presentation
 
-Open the [seven-step Norderstedt recipe](../../demo/norderstedt-recipe.txt). Give the agent this prompt:
+Open the [seven-step Norderstedt recipe](../../demo/norderstedt-recipe.txt). Start a new chat, attach the recipe and paste the presenter prompt from its top. The recipe also lists the presenter controls for approval pauses, retries and the final audit.
 
-> Start with step 1 of demo/norderstedt-recipe.txt. Pause after each step so I can present it. Give me the fresh approval link for each write, the portal link for each asset, and the audit events for this run.
-
-The recipe uses a public CSV so the remote compute node can fetch it. The download and compute outputs arrive under `Data Space - Inbox/admin` in the service account’s Nextcloud Files. For deployment with an OpenBao-managed blockchain key, see the [full-stack instructions](../../README.md#full-stack-with-docker-compose).
+The recipe uses a public CSV so the remote compute node can fetch it. The download and compute outputs arrive under `Data Space - Inbox/admin` in the `ocean-publisher` account’s Nextcloud Files. The agent reads them from there over WebDAV. For deployment with an OpenBao-managed blockchain key, see the [full-stack instructions](../../README.md#full-stack-with-docker-compose).
