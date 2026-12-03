@@ -35,7 +35,7 @@ import {
 } from '../contracts.js'
 import type { NautilusService } from './nautilus.provider.js'
 import { computeNodeBudget, orderTotal } from './fees.js'
-import { cc0LegalCode } from './license-document.js'
+import { cc0LegalCode, editedLicense } from './license-document.js'
 import {
   assertTrustedEndpoint,
   checkRelativePath,
@@ -574,7 +574,6 @@ export class OceanTools {
         if (input.licenseDocumentUrl && input.licenseDocumentUrl !== cc0LegalCode && !input.licenseDocumentDetails)
           throw new OceanToolError('supply the license document SHA-256 and file type')
         if (input.licenseDocumentDetails && !input.licenseDocumentUrl) throw new OceanToolError('supply the license document URL')
-        if (input.license && input.licenseDocumentUrl) throw new OceanToolError('choose one license representation')
         if (input.accessDuration && !getServices(asset).some(s => s.id === input.accessDuration?.serviceId && s.type === 'access'))
           throw new OceanToolError('the duration must target an existing access service')
         if (!input.allowAllEthAddresses && resulting.length === 0) throw new OceanToolError('the allow list would become empty')
@@ -583,6 +582,8 @@ export class OceanTools {
           did,
           name: getMetadata(asset).name,
           changes,
+          // Show what gets written, e.g. that a rename keeps the attached license documents.
+          ...((input.license || input.licenseDocumentUrl) && { licenseAfter: editedLicense(getMetadata(asset).license, input) }),
           allowedAddressesAfter: input.allowAllEthAddresses ? ['*'] : resulting
         }
         return this.enqueue(

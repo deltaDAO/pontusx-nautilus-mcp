@@ -53,7 +53,7 @@ import {
   limitBytes
 } from './download.js'
 import { inPaymentToken } from './fees.js'
-import { cc0Details, cc0LegalCode, withLicenseDocument } from './license-document.js'
+import { cc0Details, cc0LegalCode, editedLicense, withLicenseDocument } from './license-document.js'
 import type { NautilusService } from './nautilus.provider.js'
 import {
   assertTrustedEndpoint,
@@ -321,15 +321,8 @@ export class OceanExecutors {
     if (input.name) builder.setName(input.name)
     if (input.description) builder.setDescription(input.description)
     if (input.author) builder.setAuthor(input.author)
-    if (input.license) {
-      const current = getMetadata(asset).license
-      builder.setLicense(current && typeof current === 'object' ? { ...current, name: input.license } : input.license)
-    }
-    if (input.licenseDocumentUrl) {
-      const details = input.licenseDocumentDetails ?? (input.licenseDocumentUrl === cc0LegalCode ? cc0Details : undefined)
-      if (!details) throw new OceanToolError('supply the license document SHA-256 and file type')
-      builder.setLicense(withLicenseDocument(getMetadata(asset).license, input.licenseDocumentUrl, details))
-    }
+    const license = editedLicense(getMetadata(asset).license, input)
+    if (license) builder.setLicense(license)
     if (input.copyrightHolder) builder.setCopyrightHolder(input.copyrightHolder)
     if (input.participantCredentialUrl) builder.setProvidedBy(input.participantCredentialUrl)
     if (input.verifiedAccess === 'Gaia-X Participant') {

@@ -5,6 +5,7 @@ import type { JobRecord } from '../contracts.js'
 import type { NautilusService } from './nautilus.provider.js'
 import { OceanExecutors } from './ocean.executors.js'
 import { editInputSchema, type EditInput } from './ocean.schemas.js'
+import { cc0Details, cc0LegalCode, editedLicense } from './license-document.js'
 import { allowedAddressesOf } from './ocean.tools.js'
 
 const address = '0x' + '1'.repeat(40)
@@ -70,4 +71,30 @@ test('editing a license URL preserves the name and writes a remote document', as
     name: 'Existing license',
     licenseDocuments: [existingDocument, { name: 'terms.pdf', ...details, mirrors: [{ type: 'url', url, method: 'GET' }] }]
   })
+})
+
+test('the pinned CC0 URL needs no details and can be named in the same edit', async () => {
+  const ddo = await edit({ license: 'CC0 1.0', licenseDocumentUrl: cc0LegalCode })
+  assert.deepEqual(ddo.metadata.license, {
+    name: 'CC0 1.0',
+    licenseDocuments: [existingDocument, { name: 'legalcode.txt', ...cc0Details, mirrors: [{ type: 'url', url: cc0LegalCode, method: 'GET' }] }]
+  })
+})
+
+test('an existing document URL updates its details instead of adding a duplicate', async () => {
+  const details = { sha256: 'cd'.repeat(32), fileType: 'text/markdown' }
+  const ddo = await edit({ licenseDocumentUrl: existingDocument.mirrors[0].url, licenseDocumentDetails: details })
+  assert.deepEqual(ddo.metadata.license, { name: 'Existing license', licenseDocuments: [{ ...existingDocument, ...details }] })
+})
+
+test('editedLicense handles string licenses and documents without mirrors', () => {
+  assert.equal(editedLicense('Old', { license: 'New' }), 'New')
+  assert.equal(editedLicense('Old', {}), undefined)
+  assert.deepEqual(editedLicense('Old', { licenseDocumentUrl: cc0LegalCode }), {
+    name: 'Old', licenseDocuments: [{ name: 'legalcode.txt', ...cc0Details, mirrors: [{ type: 'url', url: cc0LegalCode, method: 'GET' }] }]
+  })
+  const bare = { name: 'Bare', licenseDocuments: [{ name: 'x', fileType: 'text/plain', sha256: '00'.repeat(32) }] }
+  const result = editedLicense(bare as never, { licenseDocumentUrl: cc0LegalCode })
+  assert.equal(typeof result === 'object' && result.licenseDocuments?.length, 2)
+  assert.throws(() => editedLicense('Old', { licenseDocumentUrl: 'https://org.example/terms.pdf' }), /SHA-256/)
 })
