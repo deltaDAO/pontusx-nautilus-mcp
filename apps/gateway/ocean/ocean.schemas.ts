@@ -41,6 +41,7 @@ export const publishInputSchema = z.strictObject({
   description: text(10_000),
   author: text(256),
   license: text(256),
+  licenseName: text(256).optional().describe('Display name when publishing the pinned CC0 license URL.'),
   tags: z.array(text(64)).max(20).default([]),
   algorithm: z.strictObject({
     language: text(64), version: text(64),
@@ -72,6 +73,10 @@ export const editInputSchema = z.strictObject({
   copyrightHolder: text(256).optional(),
   participantCredentialUrl: z.url({ protocol: /^https$/ }).optional(),
   licenseDocumentUrl: z.url({ protocol: /^https$/ }).optional(),
+  licenseDocumentDetails: z.strictObject({
+    sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    fileType: text(128)
+  }).optional().describe('Digest and media type for the remote license document. Optional for the pinned CC0 legal code.'),
   verifiedAccess: z.literal('Gaia-X Participant').optional(),
   allowAllEthAddresses: z.literal(true).optional(),
   accessDuration: z.strictObject({ serviceId: serviceIdSchema, seconds: z.number().int().min(0).max(315_360_000) }).optional(),

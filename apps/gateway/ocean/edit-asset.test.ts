@@ -14,9 +14,14 @@ const ctx = {
   signal: new AbortController().signal, checkSpend: async () => {}
 }
 
+const existingDocument = {
+  name: 'terms.txt', fileType: 'text/plain', sha256: 'ef'.repeat(32),
+  mirrors: [{ type: 'url', url: 'https://org.example/terms.txt', method: 'GET' }]
+}
+
 async function edit(changes: Omit<EditInput, 'did'>, addresses = [address]) {
   const asset = {
-    id: did, version: '4.1.0', metadata: {}, services: [],
+    id: did, version: '4.1.0', metadata: { license: { name: 'Existing license', licenseDocuments: [existingDocument] } }, services: [],
     credentials: { match_allow: 'any', allow: [{ type: 'address', values: addresses }] }
   }
   let updated: ReturnType<AssetBuilder['build']> | undefined
@@ -51,8 +56,18 @@ test('one edit removes wildcard access and grants the explicit confirmed list', 
   assert.equal(editInputSchema.safeParse({ did, addAllowedAddresses: ['*'] }).success, false)
 })
 
-test('editing a license URL uses the plain license representation', async () => {
+test('renaming a license preserves the remote document', async () => {
+  const name = 'Creative Commons Zero - CC0'
+  const ddo = await edit({ license: name })
+  assert.deepEqual(ddo.metadata.license, { name, licenseDocuments: [existingDocument] })
+})
+
+test('editing a license URL preserves the name and writes a remote document', async () => {
   const url = 'https://org.example/terms.pdf'
-  const ddo = await edit({ licenseDocumentUrl: url })
-  assert.equal(ddo.metadata.license, url)
+  const details = { sha256: 'ab'.repeat(32), fileType: 'application/pdf' }
+  const ddo = await edit({ licenseDocumentUrl: url, licenseDocumentDetails: details })
+  assert.deepEqual(ddo.metadata.license, {
+    name: 'Existing license',
+    licenseDocuments: [existingDocument, { name: 'terms.pdf', ...details, mirrors: [{ type: 'url', url, method: 'GET' }] }]
+  })
 })

@@ -25,14 +25,17 @@ async function assertionKeys(issuer: string): Promise<Map<string, JWK>> {
   if (!response.ok) throw new Error('DDO issuer document is unavailable')
   const document: DidDocument = await response.json()
   if (document.id !== issuer) return keys
+  // DID documents may reference their own methods by a relative fragment ("#ddo").
+  const absolute = (id: unknown) => typeof id === 'string' && id.startsWith('#') ? issuer + id : id
   for (const assertion of document.assertionMethod ?? []) {
     const method = typeof assertion === 'string'
-      ? document.verificationMethod?.find(entry => entry?.id === assertion)
+      ? document.verificationMethod?.find(entry => absolute(entry?.id) === absolute(assertion))
       : assertion
-    if (typeof method?.id === 'string' && method.id.startsWith(issuer + '#') && method.id.length > issuer.length + 1 &&
-        !method.id.includes('#', issuer.length + 1) &&
-        method.controller === issuer && method.publicKeyJwk)
-      keys.set(method.id, method.publicKeyJwk)
+    const id = absolute(method?.id)
+    if (typeof id === 'string' && id.startsWith(issuer + '#') && id.length > issuer.length + 1 &&
+        !id.includes('#', issuer.length + 1) &&
+        method?.controller === issuer && method.publicKeyJwk)
+      keys.set(id, method.publicKeyJwk)
   }
   return keys
 }

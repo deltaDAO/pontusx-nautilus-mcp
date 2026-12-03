@@ -35,6 +35,7 @@ import {
 } from '../contracts.js'
 import type { NautilusService } from './nautilus.provider.js'
 import { computeNodeBudget, orderTotal } from './fees.js'
+import { cc0LegalCode } from './license-document.js'
 import {
   assertTrustedEndpoint,
   checkRelativePath,
@@ -436,6 +437,8 @@ export class OceanTools {
       input: publishInputSchema,
       handler: async (input, ctx) => {
         this.assertTrustedNode()
+        if (input.licenseName && input.license !== cc0LegalCode)
+          throw new OceanToolError('licenseName requires the supported CC0 license document URL')
         if (input.allowedAddresses.some(address => address === '*') && !input.verifiedAccess)
           throw new OceanToolError('all ETH addresses requires Gaia-X Participant verification')
         if (input.gaiaX && input.verifiedAccess)
@@ -451,7 +454,8 @@ export class OceanTools {
           const match = /^publish incomplete: NFT (0x[0-9a-fA-F]{40}) was created \(datatokens: (?:0x[0-9a-fA-F]{40}|none)\)\./.exec(original?.error ?? '')
           if (!match || !original?.confirmedAt || !('url' in input.file))
             throw new OceanToolError('recovery requires your confirmed, incomplete URL publication with no pending metadata transaction')
-          const { prepared: _prepared, ...previous } = original.input
+          // A failed recovery saved its own resumeFromJobId; compare only the publication inputs.
+          const { prepared: _prepared, resumeFromJobId: _previousSource, ...previous } = original.input
           const { resumeFromJobId: _source, ...requested } = input
           if (!isDeepStrictEqual(previous, requested) || original.wallet.toLowerCase() !== (await this.nautilus.walletAddress()).toLowerCase())
             throw new OceanToolError('recovery requires the same publisher and publication inputs')
@@ -496,6 +500,7 @@ export class OceanTools {
           name: input.name,
           author: input.author,
           license: input.license,
+          ...(input.licenseName && { licenseName: input.licenseName }),
           serviceType: input.serviceType,
           file,
           price,
@@ -566,6 +571,9 @@ export class OceanTools {
         )
         if (input.allowAllEthAddresses && (input.verifiedAccess !== 'Gaia-X Participant' || input.addAllowedAddresses || input.removeAllowedAddresses))
           throw new OceanToolError('select Gaia-X Participant with all ETH addresses and omit individual address changes')
+        if (input.licenseDocumentUrl && input.licenseDocumentUrl !== cc0LegalCode && !input.licenseDocumentDetails)
+          throw new OceanToolError('supply the license document SHA-256 and file type')
+        if (input.licenseDocumentDetails && !input.licenseDocumentUrl) throw new OceanToolError('supply the license document URL')
         if (input.license && input.licenseDocumentUrl) throw new OceanToolError('choose one license representation')
         if (input.accessDuration && !getServices(asset).some(s => s.id === input.accessDuration?.serviceId && s.type === 'access'))
           throw new OceanToolError('the duration must target an existing access service')
