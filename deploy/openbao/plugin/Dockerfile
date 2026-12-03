@@ -7,7 +7,7 @@
 #
 # <source> is the plugin repository at a reviewed commit: a local checkout
 # (../openbao-plugin-secp256k1) or a git URL pinned to a commit
-# (https://github.com/deltaDAO/openbao-plugin-secp256k1.git#5160925b3f4f36b0eb514c0f950c30e631886c3e).
+# (https://github.com/deltaDAO/openbao-plugin-secp256k1.git#c8f24bd8d1132342dbffdcc9bc9a8a6ab947bd4a).
 #
 # The image only carries the plugin binary, its sha256, LICENSE/NOTICE and a copy script.
 # It is used as an init container that copies the binary into OpenBao's plugin_directory
