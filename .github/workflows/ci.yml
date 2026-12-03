@@ -322,9 +322,9 @@ jobs:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build and check the pinned sha256
         env:
-          # openbao-plugin-secp256k1 at the reviewed commit. REPLACE <org>/<commit> once the
-          # fork is pushed; the job fails until then.
-          PLUGIN_SRC: https://github.com/<org>/openbao-plugin-secp256k1.git#<commit>
+          # openbao-plugin-secp256k1 at the reviewed commit (the hardened fork plus its full
+          # vendor tree). Bump the commit and the pinned sha256 values together.
+          PLUGIN_SRC: https://github.com/deltaDAO/openbao-plugin-secp256k1.git#5160925b3f4f36b0eb514c0f950c30e631886c3e
         run: |
           set -eu
           docker buildx build --platform linux/amd64 --build-context "plugin-src=${PLUGIN_SRC}" --load -t plugin:ci deploy/openbao/plugin
