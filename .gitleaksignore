@@ -6,3 +6,11 @@
 43a33704ebe48c2fa8c22661e325be44de097d2c:libs/secrets/guard.test.ts:private-key:60
 # - OP Sepolia devEURAU contract address (public), flagged by the PAYMENT_TOKEN key name
 f0650247fd4e0c1ad9e4097d62a96e5de701e50f:charts/nautilus-mcp/examples/values-existing-openbao.yaml:generic-api-key:35
+# - same devEURAU address, re-flagged after a later edit to the file
+2a5e5134912dcbd18ffd2757bee32ff7f4c70578:charts/nautilus-mcp/examples/values-existing-openbao.yaml:generic-api-key:35
+# - did:key test vector (public key) in the displayIssuer test
+d2eb131f1b362b562fd6cf3fcba1f9cafc1572dc:apps/gateway/integrations/waltid/presentation.test.ts:generic-api-key:231
+544c9eae1b955e4eef267621c3d3367b1afc0a73:apps/gateway/integrations/waltid/presentation.test.ts:generic-api-key:231
+# - dummy pxk_ access key built from repeated characters in the signing-writes test
+82e7c2039b1048fdf5d8c54c7cd9fa515e174e29:apps/gateway/ocean/signing-writes.test.ts:generic-api-key:26
+82b55d14b309db9d98f8634a4439285f8c7c5b93:apps/gateway/ocean/signing-writes.test.ts:generic-api-key:26

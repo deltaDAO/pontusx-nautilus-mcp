@@ -7,7 +7,7 @@
 #
 # <source> is the plugin repository at a reviewed commit: a local checkout
 # (../openbao-plugin-secp256k1) or a git URL pinned to a commit
-# (https://github.com/<org>/openbao-plugin-secp256k1.git#<commit>).
+# (https://github.com/deltaDAO/openbao-plugin-secp256k1.git#c8f24bd8d1132342dbffdcc9bc9a8a6ab947bd4a).
 #
 # The image only carries the plugin binary, its sha256, LICENSE/NOTICE and a copy script.
 # It is used as an init container that copies the binary into OpenBao's plugin_directory
@@ -15,7 +15,7 @@
 # install-plugin.sh). The OpenBao image itself stays the unmodified upstream image.
 
 ARG GO_IMAGE=golang:1.26.10-alpine3.24@sha256:a2012b4a1d1f9f7e9f44e0d39b805a901e856b1dd80b4e6ee4338db547050308
-ARG RUNTIME_IMAGE=alpine:3.24.2@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
+ARG RUNTIME_IMAGE=alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
 FROM ${GO_IMAGE} AS build
 
@@ -41,7 +41,10 @@ LABEL org.opencontainers.image.title="nautilus-mcp-openbao-plugin" \
 
 COPY --from=build /out/secpsign /out/secpsign.sha256 /out/LICENSE /out/NOTICE /plugin/
 COPY install-plugin.sh /usr/local/bin/install-plugin.sh
-RUN chmod 0555 /plugin/secpsign /usr/local/bin/install-plugin.sh && \
+# Pick up Alpine security fixes released after the pinned base image (the plugin
+# binary and its sha256 come from the build stage and are unaffected).
+RUN apk upgrade --no-cache && \
+    chmod 0555 /plugin/secpsign /usr/local/bin/install-plugin.sh && \
     mkdir -p /openbao/plugins && chown 65532:65532 /openbao/plugins
 
 USER 65532:65532
