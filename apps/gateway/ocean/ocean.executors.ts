@@ -80,7 +80,7 @@ function applyParticipantPolicy(builder: AssetBuilder): void {
   builder.removeSsiPolicyV2().addSsiPolicyV2({
     version: '2', dcql: { credentials: [] }, vcPolicies: ['signature', 'expiration', 'not_before', 'revocation'],
     gaiax: { requireCompliance: true, minLabelLevel: 'SC' }
-  })
+  }).setCredentialMatchRules({ match_allow: 'all' })
 }
 
 @Injectable()
@@ -132,6 +132,8 @@ export class OceanExecutors {
     const nautilus = await this.instance(ctx)
     const wallet = await this.nautilus.walletAddress()
 
+    await this.nautilus.preflightDdoSigning(wallet, ctx.signal)
+
     let file: UrlFileObject
     let share: { rowId: string; shareId: string; secretId: string } | undefined
     if ('nextcloudPath' in input.file) {
@@ -169,10 +171,7 @@ export class OceanExecutors {
         .addCredentialAddresses(CredentialListTypes.ALLOW, input.allowedAddresses)
       if (input.copyrightHolder) builder.setCopyrightHolder(input.copyrightHolder)
       if (input.participantCredentialUrl) builder.setProvidedBy(input.participantCredentialUrl)
-      if (input.verifiedAccess) {
-        applyParticipantPolicy(builder)
-        builder.setCredentialMatchRules({ match_allow: 'all' })
-      }
+      if (input.verifiedAccess) applyParticipantPolicy(builder)
       if (input.algorithm) builder.setAlgorithm(input.algorithm)
       if (input.tags.length) builder.addTags(input.tags)
       if (input.prepared.expectedSha256)
@@ -321,19 +320,15 @@ export class OceanExecutors {
     if (input.name) builder.setName(input.name)
     if (input.description) builder.setDescription(input.description)
     if (input.author) builder.setAuthor(input.author)
-    if (input.license) builder.setLicense(input.license)
+    const license = input.licenseDocumentUrl ?? input.license
+    if (license) builder.setLicense(license)
     if (input.copyrightHolder) builder.setCopyrightHolder(input.copyrightHolder)
     if (input.participantCredentialUrl) builder.setProvidedBy(input.participantCredentialUrl)
-    if (input.licenseDocumentUrl) {
-      const url = input.licenseDocumentUrl
-      builder.setLicense({ name: url, licenseDocuments: [{ name: url, fileType: 'text/plain', sha256: '', mirrors: [{ type: 'url', method: 'get', url }] }] })
-    }
     if (input.verifiedAccess === 'Gaia-X Participant') {
       applyParticipantPolicy(builder)
       if (input.allowAllEthAddresses) {
         builder.removeCredentialAddresses(CredentialListTypes.ALLOW, allowedAddressesOf(getCredentials(asset)))
           .addCredentialAddresses(CredentialListTypes.ALLOW, ['*'])
-          .setCredentialMatchRules({ match_allow: 'all' })
       }
     }
     if (input.accessDuration) {
@@ -344,11 +339,15 @@ export class OceanExecutors {
     }
     if (input.addTags?.length) builder.addTags(input.addTags)
     if (input.addAllowedAddresses?.length) builder.addCredentialAddresses(CredentialListTypes.ALLOW, input.addAllowedAddresses)
-    if (input.removeAllowedAddresses?.length)
+    if (input.removeAllowedAddresses?.length) {
       builder.removeCredentialAddresses(CredentialListTypes.ALLOW, input.removeAllowedAddresses)
+    }
+    const updated = builder.build()
+    if (input.removeAllowedAddresses?.length && !allowedAddressesOf(updated.ddo.credentials).length)
+      throw new OceanToolError('the allow list would become empty')
     let result: PublishResponse
     try {
-      result = await nautilus.edit(builder.build(), { waitForIndexer: INDEXER_WAIT })
+      result = await nautilus.edit(updated, { waitForIndexer: INDEXER_WAIT })
     } catch (error) {
       const published = (error as { published?: PublishResponse }).published
       if (!published) throw concise('edit', error)

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { CreateJobRequest, GatewayConfig, JobService } from '../contracts.js'
-import type { NautilusService } from './nautilus.provider.js'
+import type { CreateJobRequest, GatewayConfig, JobRecord, JobService, NextcloudService } from '../contracts.js'
+import { NautilusService } from './nautilus.provider.js'
 import { OceanTools } from './ocean.tools.js'
+import { OceanExecutors } from './ocean.executors.js'
 
 test('publish_asset confirms wildcard participant access and its metadata for download and compute', async () => {
   const endpoint = 'https://node.example'
@@ -36,4 +37,32 @@ test('publish_asset confirms wildcard participant access and its metadata for do
     assert.equal(summary.orderValiditySeconds, 600)
   }
   assert.deepEqual(requests[1].summary.trustedAlgorithmDids, algorithms)
+})
+
+test('a missing assertion key fails publication before creating a share or minting', async (t) => {
+  const events: string[] = []
+  const issuer = 'did:web:org.example'
+  const provider = new NautilusService(undefined!, undefined!, undefined!, undefined!, undefined!)
+  const address = '0x' + '1'.repeat(40)
+  t.mock.method(provider, 'get', async () => ({ publish: () => events.push('mint') }))
+  t.mock.method(provider, 'walletAddress', async () => address)
+  t.mock.method(provider, 'ddoSigner', () => ({ tokenSource: {
+    preferAddress: (preferred: string) => assert.equal(preferred, address),
+    check: async () => ({ signing: { did: issuer, keyId: 'absent' } })
+  } }))
+  t.mock.method(globalThis, 'fetch', async () => {
+    events.push('resolve issuer')
+    return Response.json({ id: issuer, assertionMethod: [{
+      id: issuer + '#other', controller: issuer, publicKeyJwk: { kty: 'RSA', n: 'sXch', e: 'AQAB' }
+    }] })
+  })
+  const nextcloud = { createShare: () => events.push('share') }
+  const executor = new OceanExecutors(undefined!, provider, nextcloud as unknown as NextcloudService,
+    undefined!, undefined!, undefined!, undefined!, undefined!).executors().find(e => e.kind === 'publish_asset')!
+  const job = { input: { file: { nextcloudPath: 'dataset.csv' }, prepared: { nextcloudPath: 'dataset.csv' } } } as unknown as JobRecord
+  await assert.rejects(() => executor.execute(job, {
+    onBehalfOf: { sub: 'sub', username: 'admin' }, requestId: 'test',
+    signal: new AbortController().signal, checkSpend: async () => {}
+  }), /not an assertion method/)
+  assert.deepEqual(events, ['resolve issuer'])
 })

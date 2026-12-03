@@ -147,9 +147,13 @@ gateway:
     VERIFICATION_RPC_URL: { name: "", key: "" }
     # Required. The access key (pxk_...) an org admin issued on the wallet UI's Access keys
     # page. It acts from the wallet of the signer's address; rights: "Present credentials",
-    # with the credentials assets ask for. Add "Answer requests that are not bound to a
+    # with the credentials assets ask for, plus "Sign DDOs" (sign_ddo) and "Present as the
+    # organisation" for publish and edit. Add "Answer requests that are not bound to a
     # consumer address" only while agents buy Gaia-X gated assets from nodes that send
     # unbound Gaia-X (jwt_vc_json) requests, and turn it off once they send bound requests.
+    # Replace presentation-only keys in this Secret before rollout. Revoke the old key
+    # once the upgraded gateway uses the replacement.
+    # Optionally "Read credential list" (issuers in list_credentials and the Gaia-X check).
     # Rotate by updating the Secret; the gateway re-reads the file when the wallet refuses
     # the key.
     PONTUSX_ACCESS_KEY: { name: "", key: "" }

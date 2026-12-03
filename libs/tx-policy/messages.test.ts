@@ -78,11 +78,33 @@ describe('evaluateMessage', () => {
   })
 })
 
-it('accepts a current wallet-api2 publisher proof only for the configured chain and exact signed text', () => {
-  const date = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
-  const message = ['Pontus-X DDO signing v1', 'chainId: 11155420', 'did: ' + assetDid,
-    'payloadSha256: ' + '00'.repeat(32), 'issuedAt: ' + date].join('\n')
+function publisherProof(issuedAt: string) {
+  return ['Pontus-X DDO signing v1', 'chainId: 11155420', 'did: ' + assetDid,
+    'payloadSha256: ' + '00'.repeat(32), 'issuedAt: ' + issuedAt].join('\n')
+}
+
+it('accepts a current wallet-api2 publisher proof only for the configured chain and exact signed text', (t) => {
+  const issuedAt = '2026-05-01T00:00:00Z'
+  t.mock.method(Date, 'now', () => Date.parse(issuedAt))
+  const message = publisherProof(issuedAt)
   assert.deepEqual(evaluateMessage({ message }, wallet, 11155420), { allowed: true, kind: 'ddo-address-proof' })
   assert.equal(evaluateMessage({ message }, wallet, 1).allowed, false)
   assert.equal(evaluateMessage({ message: message + '\n' }, wallet, 11155420).allowed, false)
+})
+
+it('rejects invalid publisher proof timestamps even when they normalize to the current time', (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-05-01T00:00:00Z'))
+  for (const issuedAt of ['2026-04-31T00:00:00Z', '2026-04-30T24:00:00Z', '2026-13-01T00:00:00Z']) {
+    assert.equal(evaluateMessage({ message: publisherProof(issuedAt) }, wallet, 11155420).allowed, false, issuedAt)
+  }
+})
+
+it('requires publisher proof timestamps to be strictly within five minutes in both directions', (t) => {
+  const currentTime = Date.parse('2026-05-01T00:00:00Z')
+  t.mock.method(Date, 'now', () => currentTime)
+  for (const seconds of [-301, -300, -299, 299, 300, 301]) {
+    const issuedAt = new Date(currentTime + seconds * 1000).toISOString().replace('.000Z', 'Z')
+    const decision = evaluateMessage({ message: publisherProof(issuedAt) }, wallet, 11155420)
+    assert.equal(decision.allowed, Math.abs(seconds) < 300, issuedAt)
+  }
 })

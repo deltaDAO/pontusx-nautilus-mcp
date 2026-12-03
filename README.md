@@ -2,7 +2,7 @@
 
 An [MCP](https://modelcontextprotocol.io) server that lets AI agents (Claude, or any other
 MCP host) search, publish, buy and run compute on Ocean Enterprise assets through
-[nautilus](https://github.com/deltaDAO/nautilus) (`@deltadao/nautilus` 2.0.0-beta.4), on
+[nautilus](https://github.com/deltaDAO/nautilus) (`@deltadao/nautilus` 2.0.0-beta.5), on
 behalf of the people in an organisation.
 
 A user connects their agent to the gateway and signs in with the organisation's Keycloak.
@@ -78,8 +78,8 @@ approve in the browser before anything is signed or paid.
 | `list_compute_envs` | `ocean:read` | Compute-to-Data environments of the node, with resources, fees and queue state. |
 | `get_compute_status` | `ocean:read` | Status and result list of a compute job started by the organisation wallet. |
 | `nextcloud_browse` | `ocean:read` | Lists the Nextcloud publish folder (metadata only). |
-| `list_credentials` | `ocean:read` | What the organisation's wallet access key may present: credential ids in its scope, the wallet it acts from, its rights and expiry. |
-| `verify_gaiax_participant` | `ocean:read` | Checks that the access key can present for Gaia-X gated assets and returns pass/fail checks. |
+| `list_credentials` | `ocean:read` | What the organisation's wallet access key may present: the credentials in its scope (issuer, format and store with "Read credential list", else their ids), the wallet it acts from, its rights and expiry. |
+| `verify_gaiax_participant` | `ocean:read` | Checks that the access key can present for Gaia-X gated assets and returns `ok` (no check failed), a summary and checks with status pass, fail, warn, info or skipped. With "Read credential list" an informational check compares the issuers the wallet stored with `GAIAX_TRUSTED_ISSUERS`: warn when none is trusted, info (never pass) when one is; it never decides `ok`. |
 | `request_secret` | `ocean:publish` | Asks the user to enter a secret on a gateway page; returns a `secretRef`. |
 | `list_secrets` | `ocean:publish` | The user's secret references with status and allowed origins (never values). |
 | `publish_asset` | `ocean:publish` | **confirm.** Publishes a Nextcloud file or URL as an asset with an access or compute service, free or fixed price. |
@@ -111,10 +111,10 @@ Agent host ──OAuth 2.1 (customer Keycloak)──▶ gateway  (apps/gateway, 
 
 | Component | What it does | Runs as |
 | --- | --- | --- |
-| `apps/gateway` | MCP endpoint, OAuth resource server, web pages, queue workers. Holds **no** signing credential. | Deployment + HPA + PDB, the only Ingress |
+| `apps/gateway` | MCP endpoint, OAuth resource server, web pages, queue workers. Holds the scoped wallet access key. Chain signing stays in the signer service. | Deployment + HPA + PDB, the only Ingress |
 | `apps/signer` | `/api/v1` signer (signer-server compatible). Enforces the transaction policy (contracts, selectors, value and daily caps, message templates), authorises callers by `azp`, mTLS only. | Deployment, `replicas: 1`, `strategy: Recreate`, ClusterIP |
 | OpenBao | Holds the wallet key inside the secp256k1 plugin; KV v2 for the gateway's secrets. | Existing instance or the bundled official chart (HA Raft, 3 replicas) |
-| Wallet UI API gateway | The organisation's wallet UI (deltaDAO/pontusx-wallet-ui) serves `/api/gateway`. It exchanges the access key for 10-minute DPoP-bound tokens and lets those reach only the account, wallet list and presentation routes of wallet-api2. | Run by the wallet operator, not by this chart |
+| Wallet UI API gateway | The organisation's wallet UI (deltaDAO/pontusx-wallet-ui) serves `/api/gateway`. It exchanges the access key for 10-minute DPoP-bound tokens and lets those reach only the account, wallet list, presentation and scoped DDO-signing routes of wallet-api2. | Run by the wallet operator, not by this chart |
 | Postgres | Jobs, secret metadata, shares, the audit log. Roles `nautilus_app`, `audit_writer` (INSERT only), `audit_reader`. | External, or an optional CloudNativePG cluster |
 
 Both apps come from **one image** (`Dockerfile`): the gateway is the default command, the
@@ -316,16 +316,29 @@ has no rights; turn on only these:
 - **Answer requests that are not bound to a consumer address**, only when agents buy Gaia-X
   gated assets: today's nodes send Gaia-X (`jwt_vc_json`) requests without that binding. Turn
   it off once the nodes send bound requests.
-- **Sign DDOs** for publishers. The organisation SSI wallet signs the DDO and the transaction signer signs the address-binding challenge.
+- Enable both **Sign DDOs** (`sign_ddo`) and **Present as the organisation** for publish and
+  edit. The organisation wallet signs as its `did:web` issuer after the chain signer supplies
+  the publisher's address proof.
+- Optionally **Read credential list**: `list_credentials`, `verify_gaiax_participant` and the
+  admin page then show each credential's issuer, format and store as the wallet stored them,
+  and the self-check compares those issuers with `GAIAX_TRUSTED_ISSUERS` (informational: the
+  verifier checks the credential itself). An issuer that is not a plain DID or https URL is
+  shown as "unusual issuer omitted", so free text from the wallet never reaches the agent.
+  It reveals metadata only (no credential, subject or label).
+  Without it they show the credential ids. The gateway reads with a separate token, so
+  presenting never depends on this right.
 - An **IP allowlist** with the cluster's egress addresses, and an expiry.
 
-The wallet UI shows the key once. Store it in the Secret straight away. To rotate, rotate the
-key with an overlap and update the Secret: nautilus reads the mounted file again when the
-gateway refuses the old key, so no restart is needed. The gateway names the Keycloak user of
+The wallet UI shows the key once. Store it in the Secret straight away. Before upgrading a
+deployment that uses a presentation-only key, issue a replacement with the rights above. Update
+the mounted Secret before rollout (for Compose, update `PONTUSX_ACCESS_KEY` in `.env` and
+rerun `init-secrets.sh`). Keep the old key valid during the switch, then revoke it once
+the upgraded gateway uses the replacement. The gateway names the Keycloak user of
 each job (`sub`) to the wallet as `X-Access-Key-Actor`, so the key's activity on the wallet UI
 shows who caused a presentation; the wallet records it as claimed, not verified. The
-gateway's `/admin/credentials` page and the `list_credentials` tool show the key's scope; the
-credentials themselves are managed on the wallet UI.
+gateway's `/admin/credentials` page and the `list_credentials` tool show the key's scope (and,
+with "Read credential list", each credential's issuer, format and store); the credentials
+themselves are managed on the wallet UI.
 
 **1. Keycloak (existing realm).** Create the three clients, four client roles and the
 audience mappers, either with the CLI (temporary admin credentials, revoke them afterwards):
@@ -415,9 +428,9 @@ pnpm cli doctor                                                   # local build
 
 ## DDO storage (IPFS or your own S3)
 
-Every publish needs a place for the DDO. In nautilus v2 the gateway signs the DDO as a
-credential through the organisation SSI wallet, has the ocean-node encrypt it into an envelope, and stores
-that envelope in a **remote store**. On chain, `setMetaData` records only a node-encrypted
+Every publish needs a place for the DDO. The chain signer supplies the publisher's address
+proof, and the organisation SSI wallet signs the DDO as a credential. The ocean-node encrypts
+the credential into an envelope that the gateway uploads to a **remote store**. On chain, `setMetaData` records only a node-encrypted
 pointer to it and its sha256. The ocean-node's indexer later fetches the envelope from the
 store; an asset whose envelope the node cannot fetch never appears in search.
 
@@ -558,7 +571,7 @@ before running.
 | Only the gateway reaches the signer | NetworkPolicy (ingress from gateway pods only) **and** mTLS (client certificate) **and** Keycloak client credentials checked by `azp` + audience | Other pods or a stolen token alone |
 | What the signer will sign | The signer's transaction policy (contracts, selectors, caps, message templates) | A compromised gateway signing arbitrary transactions or messages |
 | Gateway → OpenBao | NetworkPolicy allows TCP 8200 (the gateway needs KV); it **cannot** filter paths, so the path restriction is the OpenBao policy. Put KV on a separate OpenBao instance to make the network layer sufficient on its own. | – |
-| Gateway → wallet only with an access key, through the wallet UI's API gateway | The key's scope (one wallet, `present` only, listed credentials, optional IP allowlist and expiry) is enforced by wallet-api2; the API gateway lets tokens reach only the account, wallet list and presentation routes; the gateway itself presents only for `TRUSTED_NODES` and to `TRUSTED_VERIFIERS` | Key export, credential export or import, presenting credentials outside the key's scope |
+| Gateway → wallet only with an access key, through the wallet UI's API gateway | The key's scope (one wallet, `present` for listed credentials, `sign_ddo` with organisation identity, optional IP allowlist and expiry) is enforced by wallet-api2; the API gateway lets tokens reach only the account, wallet list, presentation and scoped DDO-signing routes; the gateway itself presents only for `TRUSTED_NODES` and to `TRUSTED_VERIFIERS` | Key export, credential export or import, presenting credentials outside the key's scope |
 | Default deny | NetworkPolicy for every pod of the release; egress to DNS, Postgres, OpenBao and the internet (443, private ranges excluded) only where needed | Lateral movement |
 | Pod hardening | Restricted PSS settings: non-root, read-only root filesystem, `seccompProfile: RuntimeDefault`, all capabilities dropped, no ServiceAccount token except a projected OpenBao-audience token | Container escape surface |
 | Audit integrity | INSERT-only DB role, append-only trigger, hash chain, anchors in OpenBao KV (no delete for the gateway) and its audit devices | Silent history changes |

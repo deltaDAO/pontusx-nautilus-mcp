@@ -169,15 +169,15 @@ overrides:
   '@hono/node-server': 2.1.6
 
 patchedDependencies:
-  '@deltadao/nautilus@2.0.0-beta.4': 368d05f258237c3bc4252c8a046fd22c22bae10b0b1de8a6e2e4b4ae60579fe2
+  '@deltadao/nautilus@2.0.0-beta.5': 368d05f258237c3bc4252c8a046fd22c22bae10b0b1de8a6e2e4b4ae60579fe2
 
 importers:
 
   .:
     dependencies:
       '@deltadao/nautilus':
-        specifier: 2.0.0-beta.4
-        version: 2.0.0-beta.4(patch_hash=368d05f258237c3bc4252c8a046fd22c22bae10b0b1de8a6e2e4b4ae60579fe2)(@oceanprotocol/lib@10.1.0(@oasisprotocol/sapphire-paratime@2.3.0)(supports-color@10.2.2)(typescript@5.9.3))(debug@4.4.3(supports-color@10.2.2))(ethers@6.17.0)(supports-color@10.2.2)
+        specifier: 2.0.0-beta.5
+        version: 2.0.0-beta.5(patch_hash=368d05f258237c3bc4252c8a046fd22c22bae10b0b1de8a6e2e4b4ae60579fe2)(@oceanprotocol/lib@10.1.0(@oasisprotocol/sapphire-paratime@2.3.0)(supports-color@10.2.2)(typescript@5.9.3))(debug@4.4.3(supports-color@10.2.2))(ethers@6.17.0)(supports-color@10.2.2)
       '@modelcontextprotocol/express':
         specifier: 2.0.2
         version: 2.0.2(@modelcontextprotocol/server@2.4.0)(express@5.3.0(supports-color@10.2.2))
@@ -286,8 +286,8 @@ packages:
   '@chainsafe/netmask@2.0.0':
     resolution: {integrity: sha512-I3Z+6SWUoaljh3TBzCnCxjlUyN8tA+NAk5L6m9IxvCf1BENQTePzPMis97CoN/iMW1St3WN+AWCCRp+TTBRiDg==}
 
-  '@deltadao/nautilus@2.0.0-beta.4':
-    resolution: {integrity: sha512-52TEbamGtKSj9vY3F56uoUX1lLgmjmfW4A1GxrG9uhKoaFVNgiOezeydO+R3Zf8NPwwKtqJvXnCAwQg36f5i7Q==}
+  '@deltadao/nautilus@2.0.0-beta.5':
+    resolution: {integrity: sha512-AF0gjhGTRYsddVJcTgcZMJxdUZLAOTcSZGMcM7MfEbWIgq6JE9uyPt3KqCYK/mINuu5WUHVAzWMlv19Sx2TP9A==}
     engines: {node: '>=22'}
     peerDependencies:
       '@oceanprotocol/lib': ^10.1.0
@@ -1772,7 +1772,7 @@ snapshots:
     dependencies:
       '@chainsafe/is-ip': 2.1.0
 
-  '@deltadao/nautilus@2.0.0-beta.4(patch_hash=368d05f258237c3bc4252c8a046fd22c22bae10b0b1de8a6e2e4b4ae60579fe2)(@oceanprotocol/lib@10.1.0(@oasisprotocol/sapphire-paratime@2.3.0)(supports-color@10.2.2)(typescript@5.9.3))(debug@4.4.3(supports-color@10.2.2))(ethers@6.17.0)(supports-color@10.2.2)':
+  '@deltadao/nautilus@2.0.0-beta.5(patch_hash=368d05f258237c3bc4252c8a046fd22c22bae10b0b1de8a6e2e4b4ae60579fe2)(@oceanprotocol/lib@10.1.0(@oasisprotocol/sapphire-paratime@2.3.0)(supports-color@10.2.2)(typescript@5.9.3))(debug@4.4.3(supports-color@10.2.2))(ethers@6.17.0)(supports-color@10.2.2)':
     dependencies:
       '@oceanprotocol/ddo-js': 1.1.0(supports-color@10.2.2)
       '@oceanprotocol/lib': 10.1.0(@oasisprotocol/sapphire-paratime@2.3.0)(supports-color@10.2.2)(typescript@5.9.3)

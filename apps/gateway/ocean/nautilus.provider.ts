@@ -25,8 +25,9 @@ import {
   WALTID,
   type WaltIdService
 } from '../contracts.js'
+import { actorFor } from '../integrations/waltid/presentation.js'
 import type { SignerClient } from '../signer/signer-client.js'
-import { resolveDdoVerificationKey } from './ddo-signing.js'
+import { assertDdoSigningKey, resolveDdoVerificationKey } from './ddo-signing.js'
 import { createRemoteStore } from './remote-store.js'
 
 export interface PaymentToken {
@@ -63,8 +64,17 @@ export class NautilusService implements NautilusProvider {
       organization: c.PONTUSX_ORGANIZATION,
       allowInsecureTransport: c.ALLOW_INSECURE_HTTP,
       signer: this.signer,
+      actor: () => actorFor(this.signer.currentCallContext()?.onBehalfOf.sub),
       resolveVerificationKey: resolveDdoVerificationKey
     })
+  }
+
+  async preflightDdoSigning(address: string, signal?: AbortSignal): Promise<void> {
+    const { tokenSource } = this.ddoSigner()
+    tokenSource.preferAddress(address)
+    const { signing } = await tokenSource.check(signal)
+    if (!signing) throw new Error('The wallet grant names no DDO signing key')
+    await assertDdoSigningKey(signing.did, signing.keyId)
   }
 
   async onModuleDestroy() {

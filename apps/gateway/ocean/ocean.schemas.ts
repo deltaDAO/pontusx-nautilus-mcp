@@ -77,7 +77,8 @@ export const editInputSchema = z.strictObject({
   accessDuration: z.strictObject({ serviceId: serviceIdSchema, seconds: z.number().int().min(0).max(315_360_000) }).optional(),
   addTags: z.array(text(64)).max(20).optional(),
   addAllowedAddresses: z.array(addressSchema).max(100).optional(),
-  removeAllowedAddresses: z.array(addressSchema).max(100).optional()
+  removeAllowedAddresses: z.array(z.union([addressSchema, z.literal('*')])).max(100).optional()
+    .describe('To narrow wildcard access, remove * and add the permitted addresses in the same edit.')
 })
 export type EditInput = z.output<typeof editInputSchema>
 

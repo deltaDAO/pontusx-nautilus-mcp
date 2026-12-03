@@ -67,8 +67,13 @@ export function evaluateMessage(input: { message?: string; rawMessage?: string }
   if (typeof message !== 'string' || message.length === 0) return { allowed: false, reason: 'empty message' }
   if (message.startsWith('Pontus-X DDO signing v1\n')) {
     const fields = /^Pontus-X DDO signing v1\nchainId: ([1-9]\d*)\ndid: did:ope:[a-f0-9]{64}\npayloadSha256: [a-f0-9]{64}\nissuedAt: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)$/.exec(message)
-    if (fields && fields[0] === message && fields[1] === String(chainId) && Math.abs(Date.now() - Date.parse(fields[2])) < 300_000)
-      return { allowed: true, kind: 'ddo-address-proof' }
+    if (fields && fields[0] === message && fields[1] === String(chainId)) {
+      const issuedAt = fields[2]
+      const time = Date.parse(issuedAt)
+      if (Number.isFinite(time) && new Date(time).toISOString() === issuedAt.replace('Z', '.000Z') &&
+          Math.abs(Date.now() - time) < 300_000)
+        return { allowed: true, kind: 'ddo-address-proof' }
+    }
     return { allowed: false, reason: 'invalid DDO address proof' }
   }
   const parts = message.split('.')

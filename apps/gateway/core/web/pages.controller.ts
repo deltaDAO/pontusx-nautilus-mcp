@@ -280,7 +280,27 @@ export class AdminPageController {
     const wallet = this.config.PONTUSX_WALLET_URL
     let body
     try {
-      const scope = guardOutput(await this.peers.waltid.keyScope(), this.registry).value
+      const keyScope = await this.peers.waltid.keyScope()
+      const scope = guardOutput(keyScope, this.registry).value
+      // The list only adds issuer, format and store; a failure leaves the ids, with the reason.
+      const listing = guardOutput(
+        await this.peers.waltid
+          .listCredentials(keyScope)
+          .catch((error: unknown) => ({ readable: false as const, reason: `the credential list could not be read: ${(error as Error).message}` })),
+        this.registry
+      ).value
+      // One row per credential in the key's scope; the list adds what the wallet stored for it.
+      const metadata = new Map(listing.readable ? listing.credentials.map((credential) => [credential.id, credential]) : [])
+      const credentials = scope.credentialIds.length
+        ? listing.readable
+          ? html`<table><tr><th>Id</th><th>Issuer (as stored, not verified)</th><th>Format</th><th>Store</th></tr>${scope.credentialIds.map(
+              (id) =>
+                html`<tr><td><code>${id}</code></td><td>${metadata.get(id)?.issuer ?? ''}</td><td>${
+                  metadata.get(id)?.format ?? 'not listed by the wallet'
+                }</td><td>${metadata.get(id)?.store ?? ''}</td></tr>`
+            )}</table>`
+          : html`<ul>${scope.credentialIds.map((id) => html`<li><code>${id}</code></li>`)}</ul><p class="muted">Issuers not shown: ${listing.reason}.</p>`
+        : html`<p class="muted">None. Add the organisation's Gaia-X credentials to the key's scope.</p>`
       body = html`<div class="card">${definitionList({
         'Access key': `${scope.keyId} (${scope.keyName})`,
         Organisation: scope.organization,
@@ -291,11 +311,7 @@ export class AdminPageController {
         Expires: scope.expiresAt
       })}</div>
 <h2>Credentials the key may present</h2>
-<div class="card">${
-        scope.credentialIds.length
-          ? html`<ul>${scope.credentialIds.map((id) => html`<li><code>${id}</code></li>`)}</ul>`
-          : html`<p class="muted">None. Add the organisation's Gaia-X credentials to the key's scope.</p>`
-      }</div>`
+<div class="card">${credentials}</div>`
     } catch (error) {
       body = html`<div class="card error"><p>The wallet cannot be reached with the access key: ${
         guardOutput((error as Error).message, this.registry).value

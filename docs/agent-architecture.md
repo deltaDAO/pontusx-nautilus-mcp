@@ -4,7 +4,7 @@ Status: draft for the G0 review (threat model sign-off), 2026-10-29.
 
 Session tokens (wallet access tokens, ocean-node JWT) are kept **in worker memory only**, never in Postgres, so the database holds no live credential.
 Scope: letting AI agents publish and consume Ocean Enterprise assets through
-`@deltadao/nautilus` 2.0.0-beta.4, against nodes with the native SSI module (pontusx-node:
+`@deltadao/nautilus` 2.0.0-beta.5, against nodes with the native SSI module (pontusx-node:
 ocean-node with walt.id verifier-api2). The customer:
 
 - signs users in with its existing Keycloak,
@@ -95,7 +95,7 @@ needed here.
 
 ### 1.5 Gaia-X participant credentials
 
-What nautilus supports (2.0.0-beta.4):
+What nautilus supports (2.0.0-beta.5):
 - It opens an SSI session at the node (`ssiInitiate`) for every service gated by an
   `SSIpolicyV2` entry and presents through `WalletApi2CredentialProvider` (OpenID4VP 1.0,
   DCQL) from walt.id wallet-api2, with an access key (`withAccessKey`). Nodes with a policy
@@ -106,8 +106,10 @@ What nautilus supports (2.0.0-beta.4):
   the credentials behave like bearer tokens.
 
 Credentials are imported and managed on the organisation's wallet UI. An access key cannot
-import, list or export credential documents: it reads its own scope (`GET auth/account`:
-wallet, rights, credential ids) and presents.
+import or export credential documents: it reads its own scope (`GET auth/account`: wallet,
+rights, credential ids) and presents. For publication it signs DDOs with a publisher address proof. With the optional `read_credentials` right it also
+lists the metadata of the credentials in its scope (`GET wallet/{walletId}/credentials`:
+id, format, issuer, store, added; no subject, label or content), with a token of its own.
 
 ### 1.6 Licensing (resale)
 
@@ -147,7 +149,7 @@ Each rule and how it is enforced:
 | --- | --- |
 | Secrets are entered by a human, outside the agent | URL-mode elicitation to the gateway's secret page. No tool takes a secret value as an argument: tool input schemas reject fields that look like secrets, and `headers` values must be `{ secretRef }` |
 | Secrets are resolved only where they are used | `SecretResolver` runs only in the queue worker, right before nautilus encrypts the file object through the node |
-| Nothing secret is returned | `list_secrets` returns metadata only (id, purpose, allowed origins, created). `access_asset` delivers into Nextcloud and returns a path, never the signed URL. `list_credentials` returns the credential ids in the access key's scope, never a credential. Share passwords, node JWTs, the access key and its tokens never leave their module (nautilus holds the key and the tokens) |
+| Nothing secret is returned | `list_secrets` returns metadata only (id, purpose, allowed origins, created). `access_asset` delivers into Nextcloud and returns a path, never the signed URL. `list_credentials` returns the credentials in the access key's scope as ids, or with `read_credentials` as wallet-api2's metadata (id, format, issuer, store, added; no subject or label), never a credential. Share passwords, node JWTs, the access key and its tokens never leave their module (nautilus holds the key and the tokens) |
 | A safety net for anything missed | **Output guard** on every tool result and error. It redacts (a) every secret value resolved or created in that process (the values are kept only in process memory, for 24 h, so they can be matched; credentials from the configuration, such as an inline `PONTUSX_ACCESS_KEY`, for the life of the process), (b) JWT/JWS patterns, (c) `Authorization`/`Bearer`/`DPoP`/`Basic` values and wallet access keys and tokens (`pxk_`, `pxt_`, also inside a word and base64-encoded), (d) credentials inside URLs (`user:pass@`, `signature=`, `token=`). Each redaction is audited as an event |
 | Logs and the audit trail never hold secrets | pino redaction paths plus the same guard on audit args; nautilus's redacting logger; `NAUTILUS_DEBUG` off |
 | Tested | The G2 suite plants canary secrets and fails if any tool result, error, job result, audit query or log line contains one |
@@ -174,7 +176,7 @@ Agent host ──OAuth 2.1 (customer Keycloak)──▶ gateway (NestJS 12, MCP 
   - The MCP endpoint at `/mcp`, the protected-resource metadata, the web pages,
     and the queue workers.
   - Scales horizontally.
-  - It holds **no signing credential**.
+  - It holds the scoped wallet access key. The chain signer holds the OpenBao signing credential.
 - **signer** (`apps/signer`):
   - A small HTTP API (`/api/v1`, compatible with signer-server).
   - It enforces the **transaction policy**: allowlisted contracts and function
@@ -191,7 +193,7 @@ Agent host ──OAuth 2.1 (customer Keycloak)──▶ gateway (NestJS 12, MCP 
   - It unseals through a cloud KMS, or with Shamir key shares held offline.
 - **The organisation's wallet** (walt.id wallet-api2 behind the wallet UI, deltaDAO/pontusx-wallet-ui)
   is reached only through the wallet UI's API gateway, which lets an access token call
-  only its account, the wallet list and the presentation handle routes.
+  its account, the wallet list, presentation handles and the DDO signing route according to token scope.
 - **DDO store** (§3.8): IPFS by default (a Kubo node or a pinning service), or the
   customer's own S3-compatible bucket. It holds the node-encrypted DDO envelopes the
   ocean-node indexes.
@@ -214,17 +216,20 @@ its did:web key.
 
 **How the gateway authenticates to the wallet (access key).** An admin of the
 organisation issues an access key on the wallet UI's Access keys page: acting from the
-organisation wallet of the signer's address, with only the `present` right and the
-credentials the agents need (plus "answer unbound requests" for today's Gaia-X sessions),
-an IP allowlist and an expiry. The key is mounted into the gateway as a file. nautilus
+organisation wallet of the signer's address, with **Sign DDOs** (`sign_ddo`) and
+**Present as the organisation** for its `did:web` issuer. Enable **Present credentials** for
+the credentials the agents need (plus "answer unbound requests" for today's Gaia-X sessions),
+optionally enable “Read credential list”, and set an IP allowlist and an expiry. The key is mounted into the gateway as a file. nautilus
 exchanges it for 10-minute access tokens bound by DPoP to a key that exists only in the
 worker's memory, renews them, and reads the file again when the key is refused, so a
-rotated key needs no restart. That means:
+rotated key needs no restart. Before rollout, replace a presentation-only key in the mounted
+Secret with a new key carrying both signing grants. Revoke the old key after the upgraded
+gateway uses the replacement.
 
 - The key is a bearer secret held by the customer. Its scope bounds what a leaked key can do:
-  present the listed credentials, from the allowlisted IPs, until it expires or an admin
-  revokes it (effective within a minute). It cannot sign DDOs, import, list or export
-  credentials, or move funds.
+  present the listed credentials and sign DDOs with a publisher address proof, from the
+  allowlisted IPs, until it expires or an admin revokes it (effective within a minute).
+  It cannot import, list or export credentials, or move funds.
 - The signer no longer signs any wallet login: its message policy has no walt.id template.
 - The gateway pins the key to the organisation wallet's address, and names the Keycloak
   `sub` of each job as `X-Access-Key-Actor`, which the wallet records (unverified) in the
@@ -352,8 +357,8 @@ is written to the OpenBao audit log (and can go to WORM storage or a SIEM).
 
 This was missing from the first version of this design, although every publish needs it.
 In nautilus v2:
-1. The worker signs the DDO as a credential (EIP-191, through the signer's DDO-credential
-   message template).
+1. The chain signer supplies an EIP-191 address proof. The worker asks the organisation SSI
+   wallet to sign the DDO as a credential with its `did:web` assertion key.
 2. The ocean-node encrypts it (ECIES) into an envelope.
 3. The envelope goes to the **remote store**.
 4. On chain, `setMetaData` (flag `0x02`) records only a node-encrypted pointer to the
@@ -401,7 +406,7 @@ Assets:
 | A1 org key | funds, publishing authority | OpenBao plugin |
 | A2 Gaia-X credentials | the organisation's legal identity in data spaces | walt.id wallet-api2 |
 | A3 did:web key | signs presentations and credentials | walt.id wallet-api2 |
-| A3a wallet access key | presenting the credentials in its scope | Kubernetes Secret, gateway memory |
+| A3a wallet access key | presenting scoped credentials and signing address-approved DDOs | Kubernetes Secret, gateway memory |
 | A4 data secrets, share passwords | access to customer data | OpenBao KV, inside node-encrypted DDOs |
 | A5 customer data | confidential business data | Nextcloud |
 | A6 audit log | accountability | Postgres |
@@ -424,8 +429,8 @@ Actors:
 | 3 | Phishing for secrets through elicitation URLs | T1/T4 → A4 | The page requires a Keycloak login as the same `sub`, single-use 10-minute requests, purpose text generated by the server, strict CSP | A user typing a secret on a lookalike domain |
 | 4 | Gateway compromise signs anything | T3 → A1 | **The signer is a separate pod** with policy enforcement, mTLS and a NetworkPolicy; the gateway has no Bao signing access | The attacker can still make policy-compliant purchases up to the daily cap |
 | 5 | Signer token misuse | T2/T3 → A1 | Authorization by `azp`, wallet bound in signer config, mTLS, short token TTL | Theft of the client secret together with the mTLS key |
-| 6 | Arbitrary message signing (permits, logins) | T3 → A1 | `sign-message` only for templates (nautilus DDO credential, 32-byte ocean-node auth hash, rate-limited); no typed data and no wallet login. Only the signer process holds the OpenBao `signRaw` permission, and it computes every digest itself after the policy check | A template-shaped message replayed within 5 minutes |
-| 7 | Access key abused to export the did:web key or the raw VCs | T3 → A2/A3/A3a | The wallet UI's API gateway and wallet-api2 give an access token only its account, the wallet list and the presentation routes; the key has only `present` and listed credentials, an IP allowlist and an expiry; tokens are DPoP-bound to a key in worker memory | A compromised gateway presents the key's credentials to a verifier of its choice until the key is revoked |
+| 6 | Arbitrary message signing (permits, logins) | T3 → A1 | `sign-message` only for templates (nautilus DDO address proof, DDO credential, 32-byte ocean-node auth hash, rate-limited); no typed data and no wallet login. Only the signer process holds the OpenBao `signRaw` permission, and it computes every digest itself after the policy check | A template-shaped message replayed within 5 minutes |
+| 7 | Access key abused to export the did:web key or the raw VCs | T3 → A2/A3/A3a | The wallet UI's API gateway and wallet-api2 give an access token access to its account, wallet list, presentation and DDO signing routes according to token scope; the key has `present` for listed credentials and `sign_ddo` with organisation identity, an IP allowlist and an expiry; tokens are DPoP-bound to a key in worker memory | A compromised gateway presents the key's credentials to a verifier of its choice and can submit address-approved DDOs until the key is revoked |
 | 7a | Wallet operator compromised | operator → A2/A3 | Organisation isolation in wallet-api2; per-key activity and audit; Gaia-X credentials can be revoked and re-issued | The operator can present the organisation's credentials; it cannot move funds |
 | 8 | Gaia-X credentials harvested by a rogue verifier | T6 → A2 | Allowlist of verifiers and nodes before presenting; audit; holder-bound credentials requested from issuers | Gaia-X `vc+jwt` cannot be holder-bound today |
 | 9 | Node operator decrypts share passwords | T6 → A4/A5 | Publish only to org-run nodes; share expiry and rotation; revoke deletes the share | Ciphertext on chain and in the DDO store (IPFS: public and permanent) stays; a node key leak exposes old passwords |
@@ -508,7 +513,7 @@ history. Two findings need work outside this repository:
 | Finding | Why it cannot be closed here | Mitigation now | Fix |
 | --- | --- | --- | --- |
 | M5: the signer signs any 32-byte value as EIP-191 (`ocean-node-auth`) | ocean.js and nautilus pass only `keccak256(address+nonce+command)` to `signMessage`, so the signer cannot check the preimage | Rate limit (120/min) and audit. **The hot wallet must not be an owner or co-signer of any Safe or contract that accepts `eth_sign`-style signatures** | nautilus (deltaDAO) passes the structured node request to a signer hook, so the signer recomputes the hash with a command allowlist |
-| M4 (closed by access keys): raw VCs were readable through the legacy walt.id session | – | An access token cannot read credential documents; it presents only | – |
+| M4 (closed by access keys): raw VCs were readable through the legacy walt.id session | – | An access token cannot read credential documents | – |
 
 ## 5. Security gates
 
