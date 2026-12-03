@@ -260,6 +260,8 @@ jobs:
         with:
           persist-credentials: false
       - run: docker compose -f deploy/compose/docker-compose.yml --env-file deploy/compose/.env.example config -q
+      - name: demo overlay
+        run: docker compose -f deploy/compose/docker-compose.yml -f deploy/compose/compose.demo.yaml --env-file deploy/compose/.env.example config -q
 
   # ------------------------------------------------------------------------------------
   image:

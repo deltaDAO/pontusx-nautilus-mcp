@@ -10,6 +10,8 @@ The agent can then read freely, but every write or payment is queued, shown to t
 a confirmation page, and only signed after they approve it. Signing happens in a separate
 signer process that holds the organisation wallet and refuses anything outside its policy.
 
+**Setting up the local demo?** Follow the [local demo setup guide](deploy/compose/README.md) to start the gateway with a funded test wallet, Pinata and a local transaction signer.
+
 **Contents:** [How it works](#how-it-works) · [MCP tools](#mcp-tools) ·
 [Architecture](#architecture) · [Repository layout](#repository-layout) ·
 [Local development](#local-development) · [Full stack with docker compose](#full-stack-with-docker-compose) ·

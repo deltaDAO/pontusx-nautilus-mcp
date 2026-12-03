@@ -35,6 +35,7 @@ import {
 } from '../contracts.js'
 import type { NautilusService } from './nautilus.provider.js'
 import { computeNodeBudget, orderTotal } from './fees.js'
+import { cc0Details, cc0LegalCode, editedLicense } from './license-document.js'
 import {
   assertTrustedEndpoint,
   checkRelativePath,
@@ -430,12 +431,14 @@ export class OceanTools {
       name: 'publish_asset',
       title: 'Publish an Ocean asset',
       description:
-        'Publishes a dataset from the Nextcloud publish folder ({nextcloudPath}) or a URL ({url, headers: {Name: {secretRef}}}) as an Ocean asset with an access or compute service on the configured network (default OP Sepolia). Pricing is free, or a fixed price in the payment token (default devEURAU; see whoami). Only the listed addresses may consume it. A human confirms the file, hash, price, node and allow list in the browser before anything is signed.',
+        'Publishes a dataset from the Nextcloud publish folder ({nextcloudPath}) or a URL ({url, headers: {Name: {secretRef}}}) as an Ocean asset with an access or compute service on the configured network (default OP Sepolia). Pricing is free, or a fixed price in the payment token (default devEURAU; see whoami). Only the listed addresses may consume it. With license set to the CC0 legal code URL, licenseName sets the display name and the legal code is attached as a license document with its pinned digest. A human confirms the file, hash, price, terms, tags, node and allow list in the browser before anything is signed.',
       role: 'ocean:publish',
       annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true },
       input: publishInputSchema,
       handler: async (input, ctx) => {
         this.assertTrustedNode()
+        if (input.licenseName && input.license !== cc0LegalCode)
+          throw new OceanToolError('licenseName requires the supported CC0 license document URL')
         if (input.allowedAddresses.some(address => address === '*') && !input.verifiedAccess)
           throw new OceanToolError('all ETH addresses requires Gaia-X Participant verification')
         if (input.gaiaX && input.verifiedAccess)
@@ -451,7 +454,8 @@ export class OceanTools {
           const match = /^publish incomplete: NFT (0x[0-9a-fA-F]{40}) was created \(datatokens: (?:0x[0-9a-fA-F]{40}|none)\)\./.exec(original?.error ?? '')
           if (!match || !original?.confirmedAt || !('url' in input.file))
             throw new OceanToolError('recovery requires your confirmed, incomplete URL publication with no pending metadata transaction')
-          const { prepared: _prepared, ...previous } = original.input
+          // A failed recovery saved its own resumeFromJobId; compare only the publication inputs.
+          const { prepared: _prepared, resumeFromJobId: _previousSource, ...previous } = original.input
           const { resumeFromJobId: _source, ...requested } = input
           if (!isDeepStrictEqual(previous, requested) || original.wallet.toLowerCase() !== (await this.nautilus.walletAddress()).toLowerCase())
             throw new OceanToolError('recovery requires the same publisher and publication inputs')
@@ -495,7 +499,13 @@ export class OceanTools {
           ...(prepared.resumeNft && { nftAddress: prepared.resumeNft, originalJob: input.resumeFromJobId }),
           name: input.name,
           author: input.author,
+          description: input.description,
+          tags: input.tags,
           license: input.license,
+          ...(input.licenseName && { licenseName: input.licenseName }),
+          ...(input.license === cc0LegalCode && {
+            licenseDocument: { url: cc0LegalCode, ...cc0Details, digest: 'CC0 legal code digest pinned by the gateway' }
+          }),
           serviceType: input.serviceType,
           file,
           price,
@@ -548,7 +558,7 @@ export class OceanTools {
       name: 'edit_asset',
       title: 'Edit an Ocean asset',
       description:
-        "Changes an asset's name, description, author, license, tags or address allow list. The allow list cannot become empty. Needs confirmation.",
+        "Changes an asset's name, description, author, copyright holder, provider credential URL, license, license document, Gaia-X participant access, access duration, tags or address allow list. license renames the license and keeps its documents. licenseDocumentUrl adds or updates a remote license document; give its SHA-256 and file type in licenseDocumentDetails unless it is the pinned CC0 legal code. The gateway does not fetch the document, so the approval page marks supplied digests as unverified. The allow list cannot become empty. Needs confirmation.",
       role: 'ocean:publish',
       annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true },
       input: editInputSchema,
@@ -566,7 +576,9 @@ export class OceanTools {
         )
         if (input.allowAllEthAddresses && (input.verifiedAccess !== 'Gaia-X Participant' || input.addAllowedAddresses || input.removeAllowedAddresses))
           throw new OceanToolError('select Gaia-X Participant with all ETH addresses and omit individual address changes')
-        if (input.license && input.licenseDocumentUrl) throw new OceanToolError('choose one license representation')
+        if (input.licenseDocumentUrl && input.licenseDocumentUrl !== cc0LegalCode && !input.licenseDocumentDetails)
+          throw new OceanToolError('supply the license document SHA-256 and file type')
+        if (input.licenseDocumentDetails && !input.licenseDocumentUrl) throw new OceanToolError('supply the license document URL')
         if (input.accessDuration && !getServices(asset).some(s => s.id === input.accessDuration?.serviceId && s.type === 'access'))
           throw new OceanToolError('the duration must target an existing access service')
         if (!input.allowAllEthAddresses && resulting.length === 0) throw new OceanToolError('the allow list would become empty')
@@ -575,6 +587,13 @@ export class OceanTools {
           did,
           name: getMetadata(asset).name,
           changes,
+          // Show what gets written, e.g. that a rename keeps the attached license documents.
+          ...((input.license || input.licenseDocumentUrl) && { licenseAfter: editedLicense(getMetadata(asset).license, input) }),
+          ...(input.licenseDocumentUrl && {
+            licenseDocumentDigest: input.licenseDocumentDetails
+              ? 'SHA-256 and file type supplied by the caller, not verified by the gateway'
+              : 'CC0 legal code digest pinned by the gateway'
+          }),
           allowedAddressesAfter: input.allowAllEthAddresses ? ['*'] : resulting
         }
         return this.enqueue(

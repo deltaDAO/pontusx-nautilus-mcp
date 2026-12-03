@@ -17,6 +17,19 @@ test('resolves only the exact assertion key of the SSI issuer', async (t) => {
   assert.equal(await resolveDdoVerificationKey(kid), undefined)
 })
 
+test('resolves fragment-relative assertion references and method IDs against the issuer', async (t) => {
+  const issuer = 'did:web:org.example:wallet'
+  const kid = issuer + '#ddo'
+  const jwk = { kty: 'RSA', e: 'AQAB' }
+  const doc = { id: issuer, assertionMethod: ['#ddo'], verificationMethod: [{ id: '#ddo', controller: issuer, publicKeyJwk: jwk }] }
+  t.mock.method(globalThis, 'fetch', async () => Response.json(doc))
+  assert.deepEqual(await resolveDdoVerificationKey(kid), jwk)
+  doc.assertionMethod = [kid]
+  assert.deepEqual(await resolveDdoVerificationKey(kid), jwk)
+  doc.verificationMethod[0].controller = 'did:web:other.example'
+  assert.equal(await resolveDdoVerificationKey(kid), undefined)
+})
+
 test('resolves encoded ports and dotted path segments while matching the issuer verbatim', async (t) => {
   const issuer = 'did:web:org.example%3A8443:tenant:wallet.v1'
   const kid = issuer + '#ddo'
