@@ -18,7 +18,7 @@ export function withLicenseDocument(
   const license = typeof current === 'string' ? { name: current } : current
   const documents = license?.licenseDocuments ?? []
   const document = {
-    name: new URL(url).pathname.split('/').pop() || 'License',
+    name: fileName(url),
     ...details,
     mirrors: [{ type: 'url', url, method: 'GET' }]
   }
@@ -44,4 +44,13 @@ export function editedLicense(current: License, input: Pick<EditInput, 'license'
   }
   if (!input.license) return undefined
   return current && typeof current === 'object' ? { ...current, name: input.license } : input.license
+}
+
+function fileName(url: string): string {
+  const last = new URL(url).pathname.split('/').pop() || ''
+  try {
+    return decodeURIComponent(last) || 'License'
+  } catch {
+    return last || 'License'
+  }
 }

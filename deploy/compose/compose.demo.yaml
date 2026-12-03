@@ -1,3 +1,10 @@
+# Local demo overlay for docker-compose.yml (see README.md in this folder):
+#   docker compose -f docker-compose.yml -f compose.demo.yaml ...
+# The signer uses SIGNER_KEY_BACKEND=local, so OpenBao only serves the gateway's KV secrets:
+# - openbao no longer waits for the secp256k1 plugin image,
+# - openbao-setup only enables the KV mount and the gateway policy and token (no plugin, no signer role),
+# - the signer gets no OpenBao token.
+# Development only. Production keeps the org key in OpenBao (docker-compose.yml alone or the Helm chart).
 services:
   openbao:
     depends_on: !reset {}

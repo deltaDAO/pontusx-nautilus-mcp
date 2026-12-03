@@ -11,6 +11,7 @@ import { SecretRegistry } from '../../../libs/secrets/index.js'
 import type { GatewayConfig, JobRecord } from '../contracts.js'
 import { NautilusService } from './nautilus.provider.js'
 import { OceanExecutors } from './ocean.executors.js'
+import { cc0Details, cc0LegalCode } from './license-document.js'
 
 test('publish and edit sign with the organisation wallet before writing metadata', async (t) => {
   const issuer = 'did:web:org.example'
@@ -93,12 +94,16 @@ test('publish and edit sign with the organisation wallet before writing metadata
       signal: new AbortController().signal, checkSpend: async () => {}
     })
   const publication = {
-    name: 'Dataset', author: 'Organisation', description: 'Dataset description', license: 'CC0',
+    name: 'Dataset', author: 'Organisation', description: 'Dataset description', license: cc0LegalCode, licenseName: 'CC0 1.0',
     file: { url: 'https://data.example/file' }, pricing: { type: 'free' }, serviceType: 'access',
     allowedAddresses: [publisher.address], tags: [], timeoutSeconds: 600, prepared: {}
   }
   const { did } = await execute('publish_asset', publication)
   assert.equal(did, signed[0].id)
+  assert.deepEqual(getMetadata(signed[0]).license, {
+    name: 'CC0 1.0',
+    licenseDocuments: [{ name: 'legalcode.txt', ...cc0Details, mirrors: [{ type: 'url', url: cc0LegalCode, method: 'GET' }] }]
+  })
   assert.equal(writes.mock.callCount(), 1)
 
   const legacy = { ...signed[0], issuer: publisher.address }

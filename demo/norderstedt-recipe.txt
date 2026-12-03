@@ -5,7 +5,7 @@ What was the highest temperature measured in Norderstedt, and when did the stati
 
 Presenter prompt to paste into a new chat
 
-“Confirm the Nautilus MCP is running. Use the attached norderstedt-recipe.txt to run its seven numbered steps with me, starting at step 1. Pause after each numbered step for the audience. For every gateway write, show the fresh admin approval link and wait for me to approve in the browser. After I say ‘approved’ or ‘continue’ at an approval pause, check the job status. Use identifiers returned in this run. Show each publication’s portal and public DDO links as soon as it is indexed. Use the configured ocean-publisher Nextcloud account to read this run’s delivered CSV and result archive from the exact inbox paths returned by the gateway.”
+“Confirm the Nautilus MCP is running. Use the attached norderstedt-recipe.txt to run its seven numbered steps with me, starting at step 1. Pause after each numbered step for the audience. For every gateway write, show the fresh admin approval link and wait for me to approve in the browser. After I say ‘approved’ or ‘continue’ at an approval pause, check the job status. Use identifiers returned in this run. Show each publication’s portal and public DDO links as soon as it is indexed. When a step needs this run’s delivered CSV or result archive, give me the exact inbox path returned by the gateway and wait for me to attach the file. Use only the gateway’s MCP tools. Never read gateway configuration, secrets or containers.”
 
 Presenter controls
 At a numbered-step pause, “continue” starts the next step. At an approval pause, the gateway’s job status determines whether the write can proceed. If it still says awaiting_confirmation, wait. Poll a running job until it returns a result or an error. For any retry or correction that creates a write, give its own approval link and wait again. Keep every gateway job ID for the final audit, including failed, pending, corrected and superseded requests. Keep the node job ID separately for compute status and result delivery.
@@ -34,7 +34,7 @@ Use these terms at creation for ALL THREE publications, including the algorithm.
 Call publish_asset with the pinned CSV, name “Norderstedt weather observations — download demo”, type dataset, one access service and a fixed price of 1 devEURAU.
 
 Use this publication sequence for every asset:
-  a. Inspect the prepared job summary against the requested terms. Before approval, disclose any omitted field or conflicting value. The gateway omitted tags from the summaries in the previous demo. An omitted field stays unverified until indexing.
+  a. Inspect the prepared job summary against the requested terms. The summary lists the description, tags, license name and the pinned CC0 license document. Before approval, disclose any omitted field or conflicting value. An omitted field stays unverified until indexing.
   b. Show the fresh admin link and publication job ID. Wait for browser approval. Poll get_job and retain the DID and transaction hashes it returns.
   c. Wait for indexing and show both links using that asset’s actual DID:
        Portal       https://portal.delta-dao.com/asset/<DID>
@@ -50,9 +50,7 @@ Run search_assets for Norderstedt. Match the exact step 2 DID and inspect its ac
 
 Show the fresh admin link and wait. Poll get_job. Keep the gateway job ID, order transaction and exact result.deliveredTo path. The destination folder alone does not identify the delivered file. Filenames can have suffixes.
 
-Read the delivery using the configured ocean-publisher Nextcloud account. The gateway can report successful delivery while nextcloud_browse only lists metadata in the publish folder. Use an authenticated, read-only WebDAV GET for the exact delivered path:
-  <configured Nextcloud base URL>/remote.php/dav/files/ocean-publisher/<URL-encoded path>
-Encode the path segments and preserve the slashes. The demonstrated local deployment reached Nextcloud from its running gateway container using its configured service-account credential. Use the current deployment’s account configuration without displaying credentials or authorization headers. If inbox access is unavailable, ask for a link to the delivered file or an attachment from that inbox.
+The gateway does not return delivered file contents: nextcloud_browse only lists metadata in the publish folder. Show the presenter the exact delivered path and wait. The presenter signs in to Nextcloud as ocean-publisher, opens that path under Files, downloads the file and attaches it to this chat. Do not fetch the file yourself with the gateway’s Nextcloud credential, and do not read .env, secrets/ or a container to find one. Confirm that the attached file name matches the delivered path.
 
 Parse the delivered CSV, filter sensor_id exactly to WS_Norderstedt_01 and parse temperature_celsius numerically. Count the station’s observations. Display the maximum and every timestamp tied for it. Keep this independent result for steps 6 and 7. Pause.
 
@@ -84,7 +82,7 @@ Show the fresh admin link and wait. Poll get_job. Record the gateway compute-sta
 
 Call get_compute_result with the full node job ID and the index actually returned for outputs.tar. Show the fresh delivery approval link, delivery job ID, archive size and destination. Wait for approval and poll get_job. Record the returned node job ID and exact result.deliveredTo archive path.
 
-Use the ocean-publisher account and the same inbox read method as step 3. Read the actual delivered archive, confirm its byte count against the node result and read temperature-maximum.json inside it. Display observations, maximum_celsius and every sensor_id and timestamp in matches.
+Ask the presenter to attach the delivered archive from that exact path, as in step 3. Confirm its byte count against the node result and read temperature-maximum.json inside it. If this chat cannot open the archive, ask the presenter to extract temperature-maximum.json, attach it and read out the archive size shown in Nextcloud’s file details. Display observations, maximum_celsius and every sensor_id and timestamp in matches.
 
 Show the independent CSV calculation and delivered remote result side by side for observation count, station ID, maximum Celsius temperature and every tied timestamp. Report any difference, including extra stations or ties. The CSV calculation filters to the named station, while the application processes the whole input.
 

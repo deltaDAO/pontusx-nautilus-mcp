@@ -26,8 +26,8 @@ Edit `.env` locally. Its values are sourced by a shell as well as Compose. Quote
 
 | Setting | What to provide |
 | --- | --- |
-| `SIGNER_KEY_BACKEND`, `SIGNER_LOCAL_PRIVATE_KEY` | Use `local` and your own funded OP Sepolia development key. Its address needs test ETH for gas and devEURAU for the priced download. |
-| `PONTUSX_WALLET_URL`, `PONTUSX_ACCESS_KEY` | Use the wallet URL below and an organisation access key scoped to that same blockchain address. Ask the wallet admin to enable **Sign DDOs** and **Present credentials**, select the demo participant credentials, and allow unbound presentations if the node requests them. |
+| `SIGNER_KEY_BACKEND`, `SIGNER_LOCAL_PRIVATE_KEY` | Use `local` and a development key used only for this demo, never one that holds real funds. Fund its address with OP Sepolia test ETH for gas and devEURAU for the priced download. |
+| `PONTUSX_WALLET_URL`, `PONTUSX_ACCESS_KEY` | Use the wallet URL below and an organisation access key scoped to that same blockchain address. Ask the wallet admin to enable **Sign DDOs** and **Present as the organisation** (both needed to publish and edit), plus **Present credentials** for only the demo participant credentials. Allow unbound presentations only if the node requests them. |
 | `CHAIN_ID`, `RPC_URL` | Use `11155420` and an OP Sepolia RPC endpoint. The example includes a public endpoint. |
 | `OCEAN_NODE_URL`, `TRUSTED_NODES` | Set both to the same trusted Ocean node. The demo used `https://node.cloud.delta-dao.com`. |
 | `TRUSTED_VERIFIERS`, `GAIAX_TRUSTED_ISSUERS` | The demo used `verifier.cloud.delta-dao.com` and `did:web:www.delta-dao.com:registry:v2`. Confirm the verifier against the node’s reported SSI verifier host and check issuer trust with the registry. |
@@ -69,10 +69,10 @@ The first two requests should return `ok` and `ready`. Review the doctor rows fo
 
 Configure your MCP client for **Streamable HTTP** at `http://localhost:3000/mcp`. Use OAuth authorization code with PKCE and public client ID `nautilus-mcp-client`. The development realm is `http://keycloak.localhost:8080/realms/nautilus`. Sign in as realm user `admin` with `KC_TEST_USER_PASSWORD`. Use this same identity in the browser for approval links. Nextcloud uses its own login.
 
-Ask the agent to **list its authenticated MCP tools**, run `whoami`, `verify_gaiax_participant` and `list_compute_envs`, and inspect the `publish_asset` schema. Confirm it exposes `verifiedAccess`, `copyrightHolder`, `participantCredentialUrl` and `trustedAlgorithmDids`. If fields are missing, check the checkout, rebuild the shared image, recreate the signer and gateway, then reconnect the MCP client.
+Ask the agent to **list its authenticated MCP tools**, run `whoami`, `verify_gaiax_participant` and `list_compute_envs`, and inspect the `publish_asset` schema. Confirm it exposes `verifiedAccess`, `copyrightHolder`, `participantCredentialUrl`, `trustedAlgorithmDids` and `licenseName`, and that `edit_asset` exposes `licenseDocumentUrl` and `licenseDocumentDetails`. If fields are missing, check the checkout, rebuild the shared image, recreate the signer and gateway, then reconnect the MCP client.
 
 ## 5. Run the presentation
 
 Open the [seven-step Norderstedt recipe](../../demo/norderstedt-recipe.txt). Start a new chat, attach the recipe and paste the presenter prompt from its top. The recipe also lists the presenter controls for approval pauses, retries and the final audit.
 
-The recipe uses a public CSV so the remote compute node can fetch it. The download and compute outputs arrive under `Data Space - Inbox/admin` in the `ocean-publisher` account’s Nextcloud Files. The agent reads them from there over WebDAV. For deployment with an OpenBao-managed blockchain key, see the [full-stack instructions](../../README.md#full-stack-with-docker-compose).
+The recipe uses a public CSV so the remote compute node can fetch it. The download and compute outputs arrive under `Data Space - Inbox/admin` in the `ocean-publisher` account’s Nextcloud Files. The gateway's tools never return their contents, so when the recipe asks for a delivered file, sign in to Nextcloud as `ocean-publisher`, download the file from the path the agent gives you and attach it to the chat. Don't let the agent fetch it with `NEXTCLOUD_APP_PASSWORD`: that would copy a gateway secret into the model's context, outside the gateway's role checks, approvals and audit log. For deployment with an OpenBao-managed blockchain key, see the [full-stack instructions](../../README.md#full-stack-with-docker-compose).

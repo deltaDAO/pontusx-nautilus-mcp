@@ -35,7 +35,7 @@ import {
 } from '../contracts.js'
 import type { NautilusService } from './nautilus.provider.js'
 import { computeNodeBudget, orderTotal } from './fees.js'
-import { cc0LegalCode, editedLicense } from './license-document.js'
+import { cc0Details, cc0LegalCode, editedLicense } from './license-document.js'
 import {
   assertTrustedEndpoint,
   checkRelativePath,
@@ -431,7 +431,7 @@ export class OceanTools {
       name: 'publish_asset',
       title: 'Publish an Ocean asset',
       description:
-        'Publishes a dataset from the Nextcloud publish folder ({nextcloudPath}) or a URL ({url, headers: {Name: {secretRef}}}) as an Ocean asset with an access or compute service on the configured network (default OP Sepolia). Pricing is free, or a fixed price in the payment token (default devEURAU; see whoami). Only the listed addresses may consume it. A human confirms the file, hash, price, node and allow list in the browser before anything is signed.',
+        'Publishes a dataset from the Nextcloud publish folder ({nextcloudPath}) or a URL ({url, headers: {Name: {secretRef}}}) as an Ocean asset with an access or compute service on the configured network (default OP Sepolia). Pricing is free, or a fixed price in the payment token (default devEURAU; see whoami). Only the listed addresses may consume it. With license set to the CC0 legal code URL, licenseName sets the display name and the legal code is attached as a license document with its pinned digest. A human confirms the file, hash, price, terms, tags, node and allow list in the browser before anything is signed.',
       role: 'ocean:publish',
       annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true },
       input: publishInputSchema,
@@ -499,8 +499,13 @@ export class OceanTools {
           ...(prepared.resumeNft && { nftAddress: prepared.resumeNft, originalJob: input.resumeFromJobId }),
           name: input.name,
           author: input.author,
+          description: input.description,
+          tags: input.tags,
           license: input.license,
           ...(input.licenseName && { licenseName: input.licenseName }),
+          ...(input.license === cc0LegalCode && {
+            licenseDocument: { url: cc0LegalCode, ...cc0Details, digest: 'CC0 legal code digest pinned by the gateway' }
+          }),
           serviceType: input.serviceType,
           file,
           price,
@@ -553,7 +558,7 @@ export class OceanTools {
       name: 'edit_asset',
       title: 'Edit an Ocean asset',
       description:
-        "Changes an asset's name, description, author, license, tags or address allow list. The allow list cannot become empty. Needs confirmation.",
+        "Changes an asset's name, description, author, copyright holder, provider credential URL, license, license document, Gaia-X participant access, access duration, tags or address allow list. license renames the license and keeps its documents. licenseDocumentUrl adds or updates a remote license document; give its SHA-256 and file type in licenseDocumentDetails unless it is the pinned CC0 legal code. The gateway does not fetch the document, so the approval page marks supplied digests as unverified. The allow list cannot become empty. Needs confirmation.",
       role: 'ocean:publish',
       annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true },
       input: editInputSchema,
@@ -584,6 +589,11 @@ export class OceanTools {
           changes,
           // Show what gets written, e.g. that a rename keeps the attached license documents.
           ...((input.license || input.licenseDocumentUrl) && { licenseAfter: editedLicense(getMetadata(asset).license, input) }),
+          ...(input.licenseDocumentUrl && {
+            licenseDocumentDigest: input.licenseDocumentDetails
+              ? 'SHA-256 and file type supplied by the caller, not verified by the gateway'
+              : 'CC0 legal code digest pinned by the gateway'
+          }),
           allowedAddressesAfter: input.allowAllEthAddresses ? ['*'] : resulting
         }
         return this.enqueue(
