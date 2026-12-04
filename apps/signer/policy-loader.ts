@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { getAddress } from 'ethers'
 import { z } from 'zod'
-import { ESCROWS_2_10_0, knownNetwork } from '../../libs/config/index.js'
+import { ESCROWS_2_10_0, knownNetwork, NAUTILUS_V1_ESCROWS } from '../../libs/config/index.js'
 import { DEFAULT_FUNCTIONS, type TxPolicyConfig } from '../../libs/tx-policy/index.js'
 
 const require = createRequire(import.meta.url)
@@ -51,12 +51,16 @@ const unique = (list: string[]) => [...new Set(list.map((entry) => getAddress(en
 
 /**
  * The escrows of `chainId` by generation: v2 from the contracts 3.2 address book; v1 still in
- * use (the network's `legacyEscrows`, and a 2.10.0 address the 3.2 book still lists); retired
- * (2.10.0 addresses that 3.2 replaced).
+ * use (the network's `legacyEscrows`, the v1 contract nautilus funds, and a 2.10.0 address the
+ * 3.2 book still lists); retired (other 2.10.0 addresses that 3.2 replaced).
  */
 function knownEscrows(chainId: number, book: string[]) {
   const previous = unique(ESCROWS_2_10_0[chainId] ?? [])
-  const v1 = unique([...(knownNetwork(chainId)?.legacyEscrows ?? []), ...book.filter((a) => previous.includes(getAddress(a)))])
+  const v1 = unique([
+    ...(knownNetwork(chainId)?.legacyEscrows ?? []),
+    ...(NAUTILUS_V1_ESCROWS[chainId] ? [NAUTILUS_V1_ESCROWS[chainId]] : []),
+    ...book.filter((a) => previous.includes(getAddress(a)))
+  ])
   const v2 = unique(book).filter((a) => !v1.includes(a))
   const retired = previous.filter((a) => !v1.includes(a) && !v2.includes(a))
   return { v1, v2, retired }

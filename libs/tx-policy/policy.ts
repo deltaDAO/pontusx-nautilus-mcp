@@ -342,6 +342,8 @@ export async function evaluateTransaction(
       return deny('malformed approve call')
     }
     if (!(await isAllowedSpender(policy, spender, chain))) return deny(`approve to ${spender} is not allowed`)
+    // A retired escrow takes no deposit, so an approval to it would only stand unused.
+    if (policy.escrowGenerations.get(spender) === 'retired') return deny(`approve to retired escrow ${spender} is not allowed`)
     if (kind === 'paymentToken') {
       const cap = config.maxTokenApprovalPerDay[to] ?? config.maxTokenApprovalPerDay[to.toLowerCase()]
       if (cap === undefined) return deny(`no daily approval cap configured for token ${to}`)

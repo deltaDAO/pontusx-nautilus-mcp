@@ -98,7 +98,7 @@ diff --git a/_types/@types/Compute.d.ts b/_types/@types/Compute.d.ts
 diff --git a/_types/compute/index.d.ts b/_types/compute/index.d.ts
 --- a/_types/compute/index.d.ts
 +++ b/_types/compute/index.d.ts
-@@ -67,7 +67,7 @@
+@@ -68,7 +68,7 @@
   * No orders, no escrow, no payment token — but the environment must expose a `free`
   * configuration, and its access list may still restrict who may use it.
   */
@@ -110,7 +110,7 @@ diff --git a/_types/compute/index.d.ts b/_types/compute/index.d.ts
 diff --git a/_types/Nautilus/Nautilus.d.ts b/_types/Nautilus/Nautilus.d.ts
 --- a/_types/Nautilus/Nautilus.d.ts
 +++ b/_types/Nautilus/Nautilus.d.ts
-@@ -585,7 +585,7 @@
+@@ -592,7 +592,7 @@
      /** Starts a paid compute job: orders inputs, funds escrow, then starts. */
      compute(config: ComputeConfig): Promise<ComputeResult>;
      /** Starts a free compute job. No orders, no escrow, no payment token. */
@@ -122,7 +122,7 @@ diff --git a/_types/Nautilus/Nautilus.d.ts b/_types/Nautilus/Nautilus.d.ts
 diff --git a/_esm/utils/order.js b/_esm/utils/order.js
 --- a/_esm/utils/order.js
 +++ b/_esm/utils/order.js
-@@ -69,6 +69,7 @@
+@@ -70,6 +70,7 @@
              what: 'provider fee'
          });
      const datatoken = new Datatoken(params.signer, params.config.chainId, params.config);
@@ -130,7 +130,7 @@ diff --git a/_esm/utils/order.js b/_esm/utils/order.js
      const response = await datatoken.reuseOrder(params.datatokenAddress, params.validOrderTx, params.providerFees);
      const receipt = await confirm('reuseOrder', response, params.signer, params.datatokenAddress);
      return { transferTxId: receipt.hash, reused: true };
-@@ -310,12 +311,14 @@
+@@ -306,12 +307,14 @@
  }
  async function orderFree(request) {
      const { signer, pricing, route, payer, datatoken, orderParams } = request;
@@ -245,10 +245,10 @@ diff --git a/_esm/node/OceanNodeClient.js b/_esm/node/OceanNodeClient.js
 diff --git a/_esm/publish/reuse.js b/_esm/publish/reuse.js
 --- a/_esm/publish/reuse.js
 +++ b/_esm/publish/reuse.js
-@@ -21,9 +21,10 @@
-         if (!info.exchangeId)
-             throw new Error(`Datatoken ${datatokenAddress} lists a fixed-rate exchange whose id could not be read.`);
-         const exchange = new FixedRateExchange(chainConfig.fixedRateExchangeAddress, signer, chainConfig.chainId, chainConfig);
+@@ -24,9 +24,10 @@
+         // An earlier publish may have used `FixedPriceEnterprise` or the plain `FixedPrice`.
+         const exchangeAddress = await exchangeAddressOf(info, chainConfig, signer);
+         const exchange = new FixedRateExchange(exchangeAddress, signer, chainConfig.chainId, chainConfig);
 -        const [details, fees] = await Promise.all([
 +        const [details, fees, allowedSwapper] = await Promise.all([
              exchange.getExchange(info.exchangeId),
@@ -258,7 +258,7 @@ diff --git a/_esm/publish/reuse.js b/_esm/publish/reuse.js
          ]);
          return {
              schema: 'fixed',
-@@ -33,7 +34,8 @@
+@@ -37,7 +38,8 @@
              fixedRate: details.fixedRate,
              marketFee: fees.marketFee,
              marketFeeCollector: fees.marketFeeCollector,
@@ -268,7 +268,7 @@ diff --git a/_esm/publish/reuse.js b/_esm/publish/reuse.js
              withMint: Boolean(details.withMint),
              paymentCollector
          };
-@@ -88,7 +90,8 @@
+@@ -100,7 +102,8 @@
              differs('the market fee', existing.marketFee, expected.marketFee);
          if (!sameAddress(existing.marketFeeCollector, expected.marketFeeCollector))
              differs('the market fee collector', existing.marketFeeCollector, expected.marketFeeCollector);

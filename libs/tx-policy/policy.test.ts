@@ -109,6 +109,9 @@ describe('evaluateTransaction', () => {
     // A datatoken approve is checked for the spender too.
     const dt = calldata(policy, 'datatoken', 'approve', [ADDR.stranger, 1n])
     assertDenied(await evaluate({ to: ADDR.datatoken, data: dt }), /approve to .* is not allowed/)
+    // A retired escrow takes no deposit.
+    assertDenied(await evaluate({ to: ADDR.ocean, data: approve(ADDR.retiredEscrow) }), /approve to retired escrow/)
+    assert.equal((await evaluate({ to: ADDR.ocean, data: approve(ADDR.legacyEscrow) })).allowed, true)
   })
 
   it('caps the daily token approval', async () => {
@@ -389,12 +392,12 @@ describe('default escrows', () => {
     assert.equal(config.retiredEscrows?.length, 4)
   })
 
-  it('retires the contracts 2.10.0 escrows that 3.2 replaced', () => {
+  it('retires the contracts 2.10.0 escrows that 3.2 replaced, except the v1 one nautilus funds', () => {
     const cases: Record<number, { retired: string[]; v1?: string[] }> = {
-      1: { retired: ['0x10E71722c34B16440D6889287F3Ed77A74f809BE', '0x3dE5029154256aC90E483f7a4068388F90f3e940'] },
-      10: { retired: ['0xA4E108a4fa07C931cFe4bF2c1c6f9C1579d5a819', '0xe8c6Dc39602031A152440311e364818ba25C2Bc1'] },
-      8453: { retired: ['0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02'] },
-      [SEPOLIA]: { retired: ['0x98307499910691aaA93A2D753A02ca5d908D3Cf7', '0x4aA261bC595abC6fDEf0255C83e2a9305261753f'] },
+      1: { retired: ['0x10E71722c34B16440D6889287F3Ed77A74f809BE'], v1: ['0x3dE5029154256aC90E483f7a4068388F90f3e940'] },
+      10: { retired: ['0xA4E108a4fa07C931cFe4bF2c1c6f9C1579d5a819'], v1: ['0xe8c6Dc39602031A152440311e364818ba25C2Bc1'] },
+      8453: { retired: [], v1: ['0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02'] },
+      [SEPOLIA]: { retired: ['0x98307499910691aaA93A2D753A02ca5d908D3Cf7'], v1: ['0x4aA261bC595abC6fDEf0255C83e2a9305261753f'] },
       // Oasis Sapphire: 3.2 still lists the 2.10.0 Escrow, so it stays in use as v1.
       23294: { retired: [], v1: ['0x86F2BB9F8f18B5a836b342199a3eC89F282E4018'] }
     }

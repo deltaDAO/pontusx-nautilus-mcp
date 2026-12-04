@@ -17,8 +17,10 @@ for (const fresh of [false, true]) {
     }
     t.mock.method(Datatoken.prototype, 'getId', async () => 2)
     t.mock.method(Datatoken.prototype, 'getFixedRates', async () => [])
-    t.mock.method(Datatoken.prototype, 'getDispensers', async () => [ZeroAddress])
     const paymentToken = '0x' + '1'.repeat(40)
+    // The datatoken lists the config's dispenser, the only one nautilus then orders from.
+    const dispenser = '0x' + '2'.repeat(40)
+    t.mock.method(Datatoken.prototype, 'getDispensers', async () => [dispenser])
     let priceReads = 0
     t.mock.method(Datatoken.prototype, 'getPublishingMarketFee', async () => ({
       // The fee goes up between the worker's initial read and settlement planning.
@@ -38,7 +40,7 @@ for (const fresh of [false, true]) {
     }
     const context = {
       signer: { getAddress: async () => ZeroAddress, call: async () => toBeHex(18, 32) },
-      chainConfig: { chainId: 1, dispenserAddress: paymentToken },
+      chainConfig: { chainId: 1, dispenserAddress: dispenser },
       node: { resolve: async () => asset, forEndpoint: () => serviceNode },
       policySessions: { resolveSession: async () => {
         events.push('present')

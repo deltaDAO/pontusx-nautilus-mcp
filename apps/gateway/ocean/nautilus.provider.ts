@@ -48,6 +48,20 @@ const LEVELS: Record<GatewayConfig['LOG_LEVEL'], LoggingLevel> = {
 }
 
 /**
+ * The config for `Nautilus.create`. No exchange, dispenser or escrow of its own (and no
+ * ocean.js `ConfigHelper` spread), so nautilus's enterprise defaults apply; `escrow` only
+ * from ESCROW_ADDRESS.
+ */
+export function nautilusConfig(c: Pick<GatewayConfig, 'CHAIN_ID' | 'RPC_URL' | 'OCEAN_NODE_URL' | 'ESCROW_ADDRESS'>) {
+  return {
+    chainId: c.CHAIN_ID,
+    nodeUri: c.RPC_URL,
+    oceanNodeUri: c.OCEAN_NODE_URL,
+    ...(c.ESCROW_ADDRESS ? { escrow: c.ESCROW_ADDRESS } : {})
+  }
+}
+
+/**
  * The wallet's one nautilus instance, built once. It presents credentials from the
  * organisation's wallet-api2 with the organisation's access key (WaltIdService).
  */
@@ -237,12 +251,7 @@ export class NautilusService implements NautilusProvider {
     // (no setDebug), and ocean.js's output is captured and redacted.
     Nautilus.configureLogging({ level, sink: this.sink, oceanjs: 'capture' })
     const logger = createLogger({ level, sink: this.sink })
-    const config = {
-      chainId: c.CHAIN_ID,
-      nodeUri: c.RPC_URL,
-      oceanNodeUri: c.OCEAN_NODE_URL,
-      ...(c.ESCROW_ADDRESS ? { escrow: c.ESCROW_ADDRESS } : {})
-    }
+    const config = nautilusConfig(c)
     const allowInsecureTransport = c.ALLOW_INSECURE_HTTP
 
     const credentials = this.credentialProvider()
