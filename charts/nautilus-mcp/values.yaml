@@ -104,12 +104,12 @@ gateway:
     # Free assets need no payment token.
     PAYMENT_TOKEN: ""
     # The only escrow paid compute funds. Empty: the chain's EnterpriseEscrow in Ocean's
-    # address data (v2 on OP Sepolia), and on OP Sepolia also the v1 EnterpriseEscrow
-    # 0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02 that pontusx-node still quotes. Set, it must
-    # be exactly the one the node quotes; the examples pin that v1 contract. The signer gets
-    # the same pin unless signer.config.ESCROW_ADDRESS sets one, and then allows only that
-    # escrow. Change it when the node moves to contracts 3.x: a wrong pin refuses paid compute
-    # before anything is spent.
+    # address data (v2 on OP Sepolia), and on the chains nautilus lists also the v1 escrow
+    # (OP Sepolia: 0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02, which pontusx-node quotes).
+    # Set, it must be exactly the one the node quotes; the examples pin that v1 contract. The
+    # signer gets the same pin unless signer.config.ESCROW_ADDRESS sets one, and then allows
+    # only that escrow. Change it when the node moves to contracts 3.x: a wrong pin refuses
+    # paid compute before anything is spent.
     ESCROW_ADDRESS: ""
     MAX_PER_ORDER: "0"
     MAX_PER_USER_DAY: "0"

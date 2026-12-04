@@ -4,6 +4,7 @@ import { hostname } from 'node:os'
 import { parseArgs } from 'node:util'
 import { NestFactory } from '@nestjs/core'
 import { asc, desc, gt, sql } from 'drizzle-orm'
+import { getOceanConfig } from '@deltadao/nautilus'
 import { JsonRpcProvider } from 'ethers'
 import { z } from 'zod'
 import { type ChainBreak, type ChainedEvent, GENESIS_HASH, verifyChain } from '../../libs/audit/index.js'
@@ -14,6 +15,7 @@ import { OpenBaoClient } from '../../libs/openbao/index.js'
 import { guardOutput, SecretRegistry } from '../../libs/secrets/index.js'
 import { NEXTCLOUD, type NextcloudService, ROLES, WALTID, type WaltIdService } from './contracts.js'
 import { type AuditPayloadColumns, auditPayload } from './core/audit.recorder.js'
+import { paymentTokenRefusal } from './ocean/payment-token-check.js'
 import { createRemoteStore, describeRemoteStore, remoteStoreSecrets } from './ocean/remote-store.js'
 
 const USAGE = `nautilus-mcp <command>
@@ -307,6 +309,21 @@ async function doctor(): Promise<boolean> {
       provider.destroy()
     }
   })
+
+  // nautilus refuses fixed-rate pricing in a base token the exchange's EnterpriseFeeCollector does not allow.
+  if (config.PAYMENT_TOKEN)
+    await run('PAYMENT_TOKEN on the fixed-rate exchange', async () => {
+      const exchange = getOceanConfig(config.CHAIN_ID)?.fixedRateExchangeAddress
+      if (!exchange) throw new Error(`no fixed-rate exchange known for chain ${config.CHAIN_ID}`)
+      const provider = new JsonRpcProvider(config.RPC_URL, config.CHAIN_ID, { staticNetwork: true })
+      try {
+        const refusal = await paymentTokenRefusal(provider, config.CHAIN_ID, exchange, config.PAYMENT_TOKEN as string)
+        if (refusal) throw new Error(refusal)
+        return `${config.PAYMENT_TOKEN} sellable on ${exchange}`
+      } finally {
+        provider.destroy()
+      }
+    })
 
   // The same check nautilus runs before a publish mints anything: probe upload, read-back, key scopes.
   await run(`DDO store (${config.REMOTE_STORE})`, async () => {

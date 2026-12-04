@@ -1,5 +1,6 @@
 import type { AssetV5 } from '@oceanprotocol/ddo-js'
 import {
+  EscrowPaymentNotAllowedError,
   getDatatokenForService,
   PolicySessionResolver,
   getOrderPrice,
@@ -22,12 +23,8 @@ export class OceanToolError extends Error {
 }
 
 /**
- * New fixed-rate pricing in PAYMENT_TOKEN, on the exchange contract of nautilus's chain
- * config. nautilus 2.0.0-beta.6 defaults that to the chain's `FixedPriceEnterprise` (OP
- * Sepolia, Sepolia, Optimism, Ethereum mainnet), so the gateway publishes on it like the
- * Ocean Enterprise markets do. nautilus refuses, before any transaction, a payment token its
- * `EnterpriseFeeCollector` does not allow (devEURAU is allowed on OP Sepolia). Buyers pay
- * that collector's protocol fee on top of the rate (1.9% for devEURAU on OP Sepolia).
+ * New fixed-rate pricing in PAYMENT_TOKEN on the exchange of nautilus's chain config, by
+ * default the chain's `FixedPriceEnterprise`.
  */
 export function fixedRatePricing(
   chainConfig: { fixedRateExchangeAddress?: string },
@@ -56,11 +53,20 @@ export function fixedRatePricing(
  */
 export function concise(action: string, error: unknown): Error {
   if (error instanceof OceanToolError) return error
+  if (error instanceof EscrowPaymentNotAllowedError && error.reason === 'escrow-address') {
+    const quoted = (error.payment as { escrowAddress?: unknown } | undefined)?.escrowAddress
+    return new OceanToolError(
+      `${action} failed: the node quoted escrow contract ${String(quoted)}, which the gateway does not fund. ` +
+        "Set ESCROW_ADDRESS to the escrow the node quotes, or leave it empty for the chain's defaults. Nothing was spent."
+    )
+  }
   const e = error as { name?: string; message?: string; opId?: string }
-  const message = String(e?.message ?? error)
+  const full = String(e?.message ?? error)
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 300)
+  // nautilus's pricing refusals explain what to change; keep them whole up to a larger cap.
+  const explained = /has no usable pricing|EnterpriseFeeCollector|Nothing was (sent|spent)\./.test(full)
+  const message = full.slice(0, explained ? 900 : 300)
   const name = e?.name && e.name !== 'Error' ? `${e.name}: ` : ''
   const opId = e?.opId ? ` (opId ${e.opId})` : ''
   return new OceanToolError(`${action} failed: ${name}${message}${opId}`)

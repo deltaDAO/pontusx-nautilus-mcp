@@ -48,6 +48,7 @@ import {
   searchDocuments,
   type ServicePrice
 } from './ocean-helpers.js'
+import { paymentTokenRefusal } from './payment-token-check.js'
 import {
   type AccessInput,
   accessInputSchema,
@@ -126,6 +127,19 @@ export class OceanTools {
 
   private instance(ctx: ToolContext): Promise<Nautilus> {
     return this.nautilus.get({ sub: ctx.principal.sub, username: ctx.principal.username, requestId: ctx.requestId })
+  }
+
+  /** Refuses, before confirmation, a PAYMENT_TOKEN the fixed-rate exchange's fee collector does not allow. */
+  private async assertPaymentTokenSellable(ctx: ToolContext, token: string) {
+    const nautilus = await this.instance(ctx)
+    const { chainId, fixedRateExchangeAddress } = nautilus.getOceanConfig()
+    if (!fixedRateExchangeAddress) throw new OceanToolError('the chain config has no fixed-rate exchange')
+    const refusal = await paymentTokenRefusal(nautilus.getSigner(), Number(chainId), fixedRateExchangeAddress, token).catch(
+      (error: unknown) => {
+        throw concise('checking PAYMENT_TOKEN on the fixed-rate exchange', error)
+      }
+    )
+    if (refusal) throw new OceanToolError(refusal)
   }
 
   private async assetOf(nautilus: Nautilus, did: string) {
@@ -491,7 +505,8 @@ export class OceanTools {
         if (input.pricing.type === 'fixed') {
           const token = await this.nautilus.paymentToken()
           if (Number(input.pricing.price) <= 0) throw new OceanToolError('a fixed price must be more than 0')
-          price = `${input.pricing.price} ${token.symbol} (${token.address})`
+          await this.assertPaymentTokenSellable(ctx, token.address)
+          price = `${input.pricing.price} ${token.symbol} (${token.address}) per datatoken; buyers also pay the exchange's protocol fee`
         }
 
         const summary = {
@@ -626,8 +641,8 @@ export class OceanTools {
           did: input.did,
           name: getMetadata(asset).name,
           serviceId: input.serviceId,
-          currentPrice: await this.display(current.price),
-          newPrice: `${input.price} ${token.symbol}`
+          currentPrice: `${await this.display(current.price)} (rate plus the exchange's protocol fee)`,
+          newPrice: `${input.price} ${token.symbol} per datatoken (buyers also pay the exchange's protocol fee)`
         }
         return this.enqueue(
           ctx,

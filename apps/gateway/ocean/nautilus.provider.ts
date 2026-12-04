@@ -48,15 +48,9 @@ const LEVELS: Record<GatewayConfig['LOG_LEVEL'], LoggingLevel> = {
 }
 
 /**
- * The config the gateway passes to `Nautilus.create`: the chain, its RPC and the node, and
- * `escrow` only when the operator set ESCROW_ADDRESS.
- *
- * It names no exchange, dispenser or escrow of its own (and spreads no ocean.js
- * `ConfigHelper` config), so nautilus's defaults for the chain apply: new fixed-rate pricing
- * on the chain's `FixedPriceEnterprise` (`getOceanConfig().fixedRateExchangeAddress`), and
- * paid compute funding the chain's `EnterpriseEscrow`, or on OP Sepolia also the Escrow v1
- * `EnterpriseEscrow` pontusx-node quotes. A `ConfigHelper` config would put back the plain
- * `FixedPrice`, and its `escrow` the plain `Escrow`.
+ * The config for `Nautilus.create`. No exchange, dispenser or escrow of its own (and no
+ * ocean.js `ConfigHelper` spread), so nautilus's enterprise defaults apply; `escrow` only
+ * from ESCROW_ADDRESS.
  */
 export function nautilusConfig(c: Pick<GatewayConfig, 'CHAIN_ID' | 'RPC_URL' | 'OCEAN_NODE_URL' | 'ESCROW_ADDRESS'>) {
   return {
