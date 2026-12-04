@@ -17,8 +17,10 @@ for (const fresh of [false, true]) {
     }
     t.mock.method(Datatoken.prototype, 'getId', async () => 2)
     t.mock.method(Datatoken.prototype, 'getFixedRates', async () => [])
-    t.mock.method(Datatoken.prototype, 'getDispensers', async () => [ZeroAddress])
     const paymentToken = '0x' + '1'.repeat(40)
+    // The datatoken lists the config's dispenser: nautilus 2.0.0-beta.6 reads and orders on
+    // the dispenser the datatoken names, and only on a known one.
+    t.mock.method(Datatoken.prototype, 'getDispensers', async () => [paymentToken])
     let priceReads = 0
     t.mock.method(Datatoken.prototype, 'getPublishingMarketFee', async () => ({
       // The fee goes up between the worker's initial read and settlement planning.

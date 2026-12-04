@@ -7,9 +7,10 @@ import {
   getService,
   getServiceByType,
   getServices,
-  type Nautilus
+  type Nautilus,
+  type PricingConfigWithoutOwner
 } from '@deltadao/nautilus'
-import { parseUnits } from 'ethers'
+import { parseUnits, ZeroAddress } from 'ethers'
 import { chargedProviderFee, chargedPublishMarketFee, FeeTokenError, inPaymentToken } from './fees.js'
 import type { NautilusService, PaymentToken } from './nautilus.provider.js'
 
@@ -17,6 +18,35 @@ export class OceanToolError extends Error {
   constructor(message: string) {
     super(message)
     this.name = 'OceanToolError'
+  }
+}
+
+/**
+ * New fixed-rate pricing in PAYMENT_TOKEN, on the exchange contract of nautilus's chain
+ * config. nautilus 2.0.0-beta.6 defaults that to the chain's `FixedPriceEnterprise` (OP
+ * Sepolia, Sepolia, Optimism, Ethereum mainnet), so the gateway publishes on it like the
+ * Ocean Enterprise markets do. nautilus refuses, before any transaction, a payment token its
+ * `EnterpriseFeeCollector` does not allow (devEURAU is allowed on OP Sepolia). Buyers pay
+ * that collector's protocol fee on top of the rate (1.9% for devEURAU on OP Sepolia).
+ */
+export function fixedRatePricing(
+  chainConfig: { fixedRateExchangeAddress?: string },
+  token: Pick<PaymentToken, 'address' | 'decimals'>,
+  price: string
+): PricingConfigWithoutOwner {
+  const fixedRateAddress = chainConfig.fixedRateExchangeAddress
+  if (!fixedRateAddress) throw new OceanToolError('the chain config has no fixed-rate exchange')
+  return {
+    type: 'fixed',
+    freCreationParams: {
+      fixedRateAddress,
+      baseTokenAddress: token.address,
+      baseTokenDecimals: token.decimals,
+      datatokenDecimals: 18,
+      fixedRate: price,
+      marketFee: '0',
+      marketFeeCollector: ZeroAddress
+    }
   }
 }
 

@@ -2,7 +2,7 @@
 
 An [MCP](https://modelcontextprotocol.io) server that lets AI agents (Claude, or any other
 MCP host) search, publish, buy and run compute on Ocean Enterprise assets through
-[nautilus](https://github.com/deltaDAO/nautilus) (`@deltadao/nautilus` 2.0.0-beta.5), on
+[nautilus](https://github.com/deltaDAO/nautilus) (`@deltadao/nautilus` 2.0.0-beta.6), on
 behalf of the people in an organisation.
 
 A user connects their agent to the gateway and signs in with the organisation's Keycloak.
@@ -82,7 +82,7 @@ approve in the browser before anything is signed or paid.
 | `verify_gaiax_participant` | `ocean:read` | Checks that the access key can present for Gaia-X gated assets and returns `ok` (no check failed), a summary and checks with status pass, fail, warn, info or skipped. With "Read credential list" an informational check compares the issuers the wallet stored with `GAIAX_TRUSTED_ISSUERS`: warn when none is trusted, info (never pass) when one is; it never decides `ok`. |
 | `request_secret` | `ocean:publish` | Asks the user to enter a secret on a gateway page; returns a `secretRef`. |
 | `list_secrets` | `ocean:publish` | The user's secret references with status and allowed origins (never values). |
-| `publish_asset` | `ocean:publish` | **confirm.** Publishes a Nextcloud file or URL as an asset with an access or compute service, free or fixed price. |
+| `publish_asset` | `ocean:publish` | **confirm.** Publishes a Nextcloud file or URL as an asset with an access or compute service, free or fixed price (fixed prices on the chain's `FixedPriceEnterprise`, whose protocol fee buyers pay on top: 1.9% in devEURAU on OP Sepolia). |
 | `edit_asset` | `ocean:publish` | **confirm.** Changes name, description, author, license, tags or the address allow list. |
 | `set_price` | `ocean:publish` | **confirm.** Changes the fixed price of a service the organisation owns. |
 | `revoke_asset` | `ocean:publish` | **confirm.** Revokes an asset permanently and deletes its Nextcloud share links. |
@@ -284,10 +284,13 @@ only.
    The signer knows the Escrow v2 contracts of `@oceanprotocol/contracts` 3.2 (the ones
    ocean.js 10 uses on OP Sepolia) and OP Sepolia's v1 escrows, which pontusx-node (on
    contracts 2.x) still quotes, and allows each generation's own `authorize` only.
-   nautilus pays only the escrow it pins, so `.env.example` sets
-   `ESCROW_ADDRESS=0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02` (the v1 EnterpriseEscrow) for
-   pontusx-node on OP Sepolia; compose passes it to the gateway and the signer. Empty it once
-   the node moves to contracts 3.x; a wrong pin refuses paid compute before anything is spent.
+   Without `ESCROW_ADDRESS`, nautilus funds the chain's EnterpriseEscrow (v2) and, on OP
+   Sepolia, also the v1 EnterpriseEscrow `0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02` that
+   pontusx-node (on contracts 2.x) quotes. `.env.example` still pins
+   `ESCROW_ADDRESS=0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02`: compose passes it to the
+   gateway and the signer, so the wallet can fund and authorise only that escrow. Change the
+   pin when the node moves to contracts 3.x; a wrong pin refuses paid compute before anything
+   is spent.
 3. `./init-secrets.sh && docker compose up -d --build`, then
    `docker compose run --rm gateway dist/apps/gateway/cli.js doctor`. `DDO store` must be
    green before a publish (it runs the same probe nautilus runs before minting).
@@ -388,8 +391,8 @@ set the image digest, `KEYCLOAK_ISSUER`, `PUBLIC_URL`, `OCEAN_NODE_URL`,
 `NEXTCLOUD_URL`, `signer.config.WALLET_ADDRESS`, the NetworkPolicy peers (ingress
 controller, Postgres, OpenBao), `PONTUSX_WALLET_URL`, the access key Secret and the spend limits.
 The example targets OP Sepolia (`CHAIN_ID` 11155420, devEURAU) and pins `ESCROW_ADDRESS` to
-the v1 EnterpriseEscrow pontusx-node quotes there (the signer gets the same pin); empty it once
-the node moves to contracts 3.x.
+the v1 EnterpriseEscrow pontusx-node quotes there (the signer gets the same pin, so the wallet
+funds and authorises only that escrow); change it when the node moves to contracts 3.x.
 
 ```sh
 helm upgrade --install nautilus-mcp oci://ghcr.io/deltadao/charts/nautilus-mcp \
@@ -509,7 +512,7 @@ keys go under `config` / `gateway.config` / `signer.config` and secrets under
 | `SIGNER_TLS_CERT` | gateway | string |  |  | mTLS client certificate for gateway -> signer (PEM files). |
 | `SIGNER_TLS_KEY` | gateway | string |  |  | File path. Set by the chart (cert-manager or existing Secret). |
 | `SIGNER_TLS_CA` | gateway | string |  |  | File path. Set by the chart. |
-| `ESCROW_ADDRESS` | gateway | 0x address | the chain's EnterpriseEscrow in Ocean's address data |  | The escrow paid compute funds; it must be the one the node quotes. pontusx-node on OP Sepolia still quotes the v1 EnterpriseEscrow `0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02`, which the compose `.env.example` and the Helm examples set. Empty it once the node moves to contracts 3.x: a wrong pin refuses paid compute before anything is spent. |
+| `ESCROW_ADDRESS` | gateway | 0x address | the chain's EnterpriseEscrow in Ocean's address data |  | The only escrow paid compute funds; it must be the one the node quotes. Empty: nautilus funds the chain's EnterpriseEscrow, and on OP Sepolia also the v1 EnterpriseEscrow `0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02` that pontusx-node still quotes. The compose `.env.example` and the Helm examples pin that v1 contract, so the signer allows only it. Change the pin when the node moves to contracts 3.x: a wrong pin refuses paid compute before anything is spent. |
 | `ESCROW_ADDRESS` | signer | 0x address | the Helm chart passes `gateway.config.ESCROW_ADDRESS` |  | Give the signer the gateway's pin: the wallet may then fund and authorise only this escrow, and the chain's other known escrows allow only `withdraw` and revoking authorisations. Empty: every escrow of the chain in use. A pin that is no known escrow of the chain (contracts 3.2 or 2.10.0 address book) stops the signer at startup unless `POLICY_FILE` lists it under `escrows` (v2) or `legacyEscrows` (v1). |
 | `PONTUSX_WALLET_URL` | gateway | https URL | **required** |  | The organisation's wallet UI; the gateway uses `<url>/api/gateway`. |
 | `PONTUSX_ACCESS_KEY` | gateway | string | one of these two | yes | The organisation's access key (`pxk_...`). |
