@@ -343,9 +343,11 @@ describe('escrow authorisations', () => {
 
   it('refuses an escrow listed under both generations', () => {
     assert.throws(() => testPolicy({ legacyEscrows: [ADDR.escrow] }), /listed as both v2 and v1/)
-    // An escrow in use is not retired.
-    const policy = testPolicy({ retiredEscrows: [ADDR.escrow] })
-    assert.equal(policy.escrowGenerations.get(ADDR.escrow), 'v2')
+  })
+
+  it('gives explicit retirements precedence over both active generations', () => {
+    const policy = testPolicy({ retiredEscrows: [ADDR.escrow, ADDR.legacyEscrow] })
+    for (const escrow of [ADDR.escrow, ADDR.legacyEscrow]) assert.equal(policy.escrowGenerations.get(escrow), 'retired')
   })
 })
 
@@ -375,6 +377,20 @@ describe('default escrows', () => {
           assert.equal(decision.allowed, permitted)
         }
       }
+    }
+  })
+
+  it('removes explicitly retired escrows from funding and refuses to pin them', (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'policy-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const file = join(dir, 'policy.json')
+    for (const escrow of [OP_SEPOLIA_V1[1], OP_SEPOLIA_V2[1]]) {
+      writeFileSync(file, JSON.stringify({ retiredEscrows: [escrow.toLowerCase()] }))
+      const config = loadPolicy(11155420, file)
+      assert.deepEqual(config.legacyEscrows, escrow === OP_SEPOLIA_V1[1] ? [] : [OP_SEPOLIA_V1[1]])
+      assert.deepEqual(config.escrows, escrow === OP_SEPOLIA_V2[1] ? [] : [OP_SEPOLIA_V2[1]])
+      assert.ok(config.retiredEscrows?.includes(escrow))
+      assert.throws(() => loadPolicy(11155420, file, escrow), /ESCROW_ADDRESS .* is retired in POLICY_FILE/)
     }
   })
 

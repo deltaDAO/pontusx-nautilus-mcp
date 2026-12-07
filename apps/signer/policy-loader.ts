@@ -108,12 +108,15 @@ export function loadPolicy(chainId: number, policyFile?: string, escrowAddress?:
   if (!policy.factory) throw new Error(`no ERC721Factory known for chain ${chainId}; set "factory" in POLICY_FILE`)
   // The policy file can restrict the gateway allowlist and supply generations for custom
   // deployments. Anything left out of the intersection remains available for recovery.
+  const retired = unique(policy.retiredEscrows ?? [])
+  if (pin && retired.includes(pin)) throw new Error(`ESCROW_ADDRESS ${pin} is retired in POLICY_FILE`)
+  for (const escrow of retired) allowed.delete(escrow)
   const listedV2 = unique(policy.escrows)
   const listedV1 = unique(policy.legacyEscrows ?? [])
   policy.escrows = listedV2.filter((a) => allowed.has(a))
   policy.legacyEscrows = listedV1.filter((a) => allowed.has(a))
   const fundable = new Set([...policy.escrows, ...policy.legacyEscrows])
-  policy.retiredEscrows = unique([...v1, ...v2, ...listedV1, ...listedV2, ...(policy.retiredEscrows ?? [])])
+  policy.retiredEscrows = unique([...v1, ...v2, ...listedV1, ...listedV2, ...retired])
     .filter((a) => !fundable.has(a))
   if (pin && !fundable.has(pin))
     throw new Error(

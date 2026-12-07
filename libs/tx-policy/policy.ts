@@ -225,10 +225,9 @@ export function compilePolicy(config: TxPolicyConfig): CompiledPolicy {
   }
   listed('v2', config.escrows)
   listed('v1', config.legacyEscrows)
-  // An escrow in use is not retired, whatever the defaults say.
+  // Explicit retirement takes precedence over either funding generation.
   for (const raw of config.retiredEscrows ?? []) {
     const escrow = getAddress(raw)
-    if (escrowGenerations.has(escrow)) continue
     escrowGenerations.set(escrow, 'retired')
     add(escrow, 'escrow')
   }
