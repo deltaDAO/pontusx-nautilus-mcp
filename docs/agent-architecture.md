@@ -487,7 +487,7 @@ Compensating controls:
 - KMS auto-unseal, or Shamir 3-of-5 with shares held offline by different people.
 - The root token revoked after setup.
 - Kubernetes auth for the signer, with a policy allowing only `sign` on its own key (`keys/<address>/sign`). Our plugin has no import or export API at all; generation, listing and deletion are explicitly denied.
-- Escrow `authorize` only to configured payees (`escrowPayees`, the providers of trusted compute nodes), in a payment token, within caps on locked amount, lock time, lock count and (v2) expiry, and only with the escrow generation's own selector. With `ESCROW_ADDRESS` set, only that escrow can be funded and authorised; the others, and the contracts 2.10.0 escrows replaced in 3.2, allow only `withdraw` and revoking.
+- Escrow `authorize` only to configured payees (`escrowPayees`, the providers of trusted compute nodes), in a payment token, within caps on locked amount, lock time, lock count and (v2) expiry, and only with the escrow generation's own selector. Funding is limited to the gateway’s escrow allowlist and to the configured pin when set. Other known escrows allow only `withdraw` and revoking.
 - The key generated inside the plugin.
 - A dedicated, hardened host.
 - Audit devices.

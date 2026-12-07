@@ -90,12 +90,12 @@ describe('signer escrows match the ones nautilus funds', async () => {
   }
 
   for (const chainId of Object.keys(ESCROWS_2_10_0).map(Number)) {
-    it(`chain ${chainId}: every escrow nautilus funds is fundable, and a pin stays exclusive`, () => {
+    it(`chain ${chainId}: only the escrows nautilus funds are fundable, and a pin stays exclusive`, () => {
       const accepted = acceptedEscrows(resolveEscrowPin(chainId)).map((e) => getAddress(e.address))
       assert.ok(accepted.length > 0)
       const policy = loadPolicy(chainId)
       const fundable = [...policy.escrows, ...(policy.legacyEscrows ?? [])].map((a) => getAddress(a))
-      for (const escrow of accepted) assert.ok(fundable.includes(escrow), `${escrow} on ${chainId}`)
+      assert.deepEqual(new Set(fundable), new Set(accepted))
 
       const pinned = loadPolicy(chainId, undefined, accepted[0])
       assert.deepEqual([...pinned.escrows, ...(pinned.legacyEscrows ?? [])].map((a) => getAddress(a)), [accepted[0]])

@@ -1,11 +1,20 @@
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { getAddress } from 'ethers'
 import { z } from 'zod'
-import { ESCROWS_2_10_0, knownNetwork, NAUTILUS_V1_ESCROWS } from '../../libs/config/index.js'
+import { ESCROWS_2_10_0, knownNetwork } from '../../libs/config/index.js'
 import { DEFAULT_FUNCTIONS, type TxPolicyConfig } from '../../libs/tx-policy/index.js'
 
 const require = createRequire(import.meta.url)
+
+// beta.6 does not export its escrow allowlist from the package entry point.
+const escrowModule = join(dirname(require.resolve('@deltadao/nautilus')), 'compute/escrow.js')
+const { resolveEscrowPin, acceptedEscrows } = await import(pathToFileURL(escrowModule).href) as {
+  resolveEscrowPin(chainId: number, explicit?: string): unknown
+  acceptedEscrows(pin: unknown): { address: string }[]
+}
 
 type AddressBook = Record<string, Record<string, unknown> & { chainId: number }>
 
@@ -50,23 +59,6 @@ function readPolicyFile(policyFile: string): Partial<TxPolicyConfig> {
 const unique = (list: string[]) => [...new Set(list.map((entry) => getAddress(entry)))]
 
 /**
- * The escrows of `chainId` by generation: v2 from the contracts 3.2 address book; v1 still in
- * use (the network's `legacyEscrows`, the v1 contract nautilus funds, and a 2.10.0 address the
- * 3.2 book still lists); retired (other 2.10.0 addresses that 3.2 replaced).
- */
-function knownEscrows(chainId: number, book: string[]) {
-  const previous = unique(ESCROWS_2_10_0[chainId] ?? [])
-  const v1 = unique([
-    ...(knownNetwork(chainId)?.legacyEscrows ?? []),
-    ...(NAUTILUS_V1_ESCROWS[chainId] ? [NAUTILUS_V1_ESCROWS[chainId]] : []),
-    ...book.filter((a) => previous.includes(getAddress(a)))
-  ])
-  const v2 = unique(book).filter((a) => !v1.includes(a))
-  const retired = previous.filter((a) => !v1.includes(a) && !v2.includes(a))
-  return { v1, v2, retired }
-}
-
-/**
  * The policy for `chainId`: the Ocean contracts address book provides the factory,
  * exchanges, dispenser, escrows and OCEAN token; caps default to zero (nothing that costs
  * money is allowed). An operator file (`POLICY_FILE`) overrides any field and must set
@@ -83,23 +75,17 @@ export function loadPolicy(chainId: number, policyFile?: string, escrowAddress?:
   const pick = (...keys: string[]) =>
     keys.map((key) => network?.[key]).filter((value): value is string => typeof value === 'string')
 
-  const known = knownEscrows(chainId, pick('Escrow', 'EnterpriseEscrow'))
-  let escrows = { escrows: known.v2, legacyEscrows: known.v1, retiredEscrows: known.retired }
   const pin = escrowAddress ? getAddress(escrowAddress) : undefined
-  if (pin) {
-    const all = [...known.v2, ...known.v1, ...known.retired]
-    const others = all.filter((a) => a !== pin)
-    if (known.v2.includes(pin)) escrows = { escrows: [pin], legacyEscrows: [], retiredEscrows: others }
-    // A 2.x escrow, in use or replaced in 3.2: a node still on contracts 2.x quotes it.
-    else if (all.includes(pin)) escrows = { escrows: [], legacyEscrows: [pin], retiredEscrows: others }
-    else escrows = { escrows: [], legacyEscrows: [], retiredEscrows: all }
-  }
+  const allowed = new Set(acceptedEscrows(resolveEscrowPin(chainId, pin)).map(({ address }) => getAddress(address)))
+  const v1 = unique(ESCROWS_2_10_0[chainId] ?? [])
+  const v2 = unique(pick('Escrow', 'EnterpriseEscrow')).filter((a) => !v1.includes(a))
 
   const defaults: TxPolicyConfig = {
     factory: pick('ERC721Factory')[0] ?? '',
     fixedRateExchanges: pick('FixedPrice', 'FixedPriceEnterprise'),
     dispensers: pick('Dispenser'),
-    ...escrows,
+    escrows: v2,
+    legacyEscrows: v1,
     // OCEAN from the address book, plus the network's default payment token (devEURAU on
     // OP Sepolia), so approvals to recognised spenders are possible in it.
     paymentTokens: [...pick('Ocean'), ...(knownNetwork(chainId)?.paymentToken ? [knownNetwork(chainId)!.paymentToken!.address] : [])],
@@ -120,7 +106,16 @@ export function loadPolicy(chainId: number, policyFile?: string, escrowAddress?:
   }
 
   if (!policy.factory) throw new Error(`no ERC721Factory known for chain ${chainId}; set "factory" in POLICY_FILE`)
-  if (pin && ![...policy.escrows, ...(policy.legacyEscrows ?? [])].some((a) => getAddress(a) === pin))
+  // The policy file can restrict the gateway allowlist and supply generations for custom
+  // deployments. Anything left out of the intersection remains available for recovery.
+  const listedV2 = unique(policy.escrows)
+  const listedV1 = unique(policy.legacyEscrows ?? [])
+  policy.escrows = listedV2.filter((a) => allowed.has(a))
+  policy.legacyEscrows = listedV1.filter((a) => allowed.has(a))
+  const fundable = new Set([...policy.escrows, ...policy.legacyEscrows])
+  policy.retiredEscrows = unique([...v1, ...v2, ...listedV1, ...listedV2, ...(policy.retiredEscrows ?? [])])
+    .filter((a) => !fundable.has(a))
+  if (pin && !fundable.has(pin))
     throw new Error(
       `ESCROW_ADDRESS ${pin} is not a known escrow of chain ${chainId} (contracts 3.2 or 2.10.0 address book); ` +
         'list it in POLICY_FILE under "escrows" (Escrow v2) or "legacyEscrows" (Escrow v1)'

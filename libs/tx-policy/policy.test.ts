@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
@@ -359,15 +359,55 @@ describe('default escrows', () => {
     compilePolicy(config)
   })
 
-  it('splits the OP Sepolia escrows by generation', () => {
-    const config = loadPolicy(11155420)
-    assert.deepEqual(config.escrows, OP_SEPOLIA_V2)
-    // pontusx-node (contracts 2.x) still quotes the v1 escrows.
-    assert.deepEqual(config.legacyEscrows, OP_SEPOLIA_V1)
-    assert.deepEqual(config.retiredEscrows, [])
+  it('allows funding only the enterprise v1 and v2 escrows with the Compose policy', async () => {
+    const config = loadPolicy(11155420, 'deploy/compose/policy.dev.json')
+    assert.deepEqual(config.escrows, [OP_SEPOLIA_V2[1]])
+    assert.deepEqual(config.legacyEscrows, [OP_SEPOLIA_V1[1]])
+    assert.deepEqual(new Set(config.retiredEscrows), new Set([OP_SEPOLIA_V1[0], OP_SEPOLIA_V2[0]]))
     const compiled = compilePolicy(config)
-    assert.equal(compiled.escrowGenerations.get(OP_SEPOLIA_V1[1]), 'v1')
-    assert.equal(compiled.escrowGenerations.get(OP_SEPOLIA_V2[0]), 'v2')
+    const token = '0xD35141583f374d401fee1BFdDc35910E1D33a588'
+    for (const [plain, enterprise] of [OP_SEPOLIA_V1, OP_SEPOLIA_V2]) {
+      for (const [escrow, permitted] of [[plain, false], [enterprise, true]] as const) {
+        const approve = { to: token, data: calldata(compiled, 'paymentToken', 'approve', [escrow, 1n]) }
+        const deposit = { to: escrow, data: calldata(compiled, 'escrow', 'deposit', [token, 1n]) }
+        for (const tx of [approve, deposit]) {
+          const decision = await evaluateTransaction(compiled, { ...tx, maxGasCost: gas }, fakeChain, emptySpendState())
+          assert.equal(decision.allowed, permitted)
+        }
+      }
+    }
+  })
+
+  it('enforces the pin after merging escrow lists from POLICY_FILE', (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'policy-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const file = join(dir, 'policy.json')
+    writeFileSync(file, JSON.stringify({ legacyEscrows: OP_SEPOLIA_V1, escrows: [ADDR.stranger], retiredEscrows: [] }))
+    const config = loadPolicy(11155420, file, OP_SEPOLIA_V1[1])
+    assert.deepEqual(config.escrows, [])
+    assert.deepEqual(config.legacyEscrows, [OP_SEPOLIA_V1[1]])
+    assert.deepEqual(new Set(config.retiredEscrows), new Set([...OP_SEPOLIA_V2, OP_SEPOLIA_V1[0], ADDR.stranger]))
+  })
+
+  it('uses the escrow in ADDRESS_FILE without adding a legacy fallback', (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'policy-'))
+    const saved = process.env.ADDRESS_FILE
+    t.after(() => {
+      if (saved === undefined) delete process.env.ADDRESS_FILE
+      else process.env.ADDRESS_FILE = saved
+      rmSync(dir, { recursive: true, force: true })
+    })
+    process.env.ADDRESS_FILE = join(dir, 'addresses.json')
+    writeFileSync(process.env.ADDRESS_FILE, JSON.stringify({ custom: { chainId: 11155420, Escrow: ADDR.stranger } }))
+    const unclassified = loadPolicy(11155420)
+    assert.deepEqual(unclassified.escrows, [])
+    assert.deepEqual(unclassified.legacyEscrows, [])
+    const file = join(dir, 'policy.json')
+    writeFileSync(file, JSON.stringify({ escrows: [ADDR.stranger, ...OP_SEPOLIA_V2] }))
+    const config = loadPolicy(11155420, file)
+    assert.deepEqual(config.escrows, [ADDR.stranger])
+    assert.deepEqual(config.legacyEscrows, [])
+    assert.deepEqual(new Set(config.retiredEscrows), new Set([...OP_SEPOLIA_V1, ...OP_SEPOLIA_V2]))
   })
 
   it('pins ESCROW_ADDRESS and retires the other escrows', () => {
@@ -403,7 +443,7 @@ describe('default escrows', () => {
     }
     for (const [chainId, expected] of Object.entries(cases)) {
       const config = loadPolicy(Number(chainId))
-      assert.deepEqual(config.retiredEscrows, expected.retired, `retired on ${chainId}`)
+      for (const escrow of expected.retired) assert.ok(config.retiredEscrows?.includes(escrow), `retired on ${chainId}`)
       assert.deepEqual(config.legacyEscrows, expected.v1 ?? [], `v1 on ${chainId}`)
       for (const escrow of [...expected.retired, ...(expected.v1 ?? [])]) assert.ok(!config.escrows.includes(escrow))
       const compiled = compilePolicy(config)

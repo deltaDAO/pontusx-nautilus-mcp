@@ -281,10 +281,9 @@ only.
    compute environments you use to `escrowPayees`, otherwise the signer refuses the escrow
    transactions. An escrow authorisation must also name a payment token and stay within the
    escrow caps (see `POLICY_FILE` in the [configuration reference](#configuration-reference)).
-   The signer knows the Escrow v2 contracts of `@oceanprotocol/contracts` 3.2 (the ones
-   ocean.js 10 uses on OP Sepolia), OP Sepolia's v1 escrows, which pontusx-node (on
-   contracts 2.x) still quotes, and on each other chain the v1 escrow nautilus funds; it
-   allows each generation's own `authorize` only.
+   The signer restricts funding to the escrows accepted by the gateway and allows each
+   generation's own `authorize` only. If you use Ocean's `ADDRESS_FILE`, configure it on
+   both services and list any custom escrow under its generation in the signer policy.
    Without `ESCROW_ADDRESS`, nautilus funds the chain's EnterpriseEscrow (v2) and, on the
    chains it lists, also the chain's v1 escrow (on OP Sepolia the EnterpriseEscrow
    `0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02` that pontusx-node, on contracts 2.x, quotes). `.env.example` still pins
@@ -514,7 +513,7 @@ keys go under `config` / `gateway.config` / `signer.config` and secrets under
 | `SIGNER_TLS_KEY` | gateway | string |  |  | File path. Set by the chart (cert-manager or existing Secret). |
 | `SIGNER_TLS_CA` | gateway | string |  |  | File path. Set by the chart. |
 | `ESCROW_ADDRESS` | gateway | 0x address | the chain's EnterpriseEscrow in Ocean's address data |  | The only escrow paid compute funds; it must be the one the node quotes. Empty: nautilus funds the chain's EnterpriseEscrow, and on the chains it lists also the chain's v1 escrow (on OP Sepolia the EnterpriseEscrow `0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02` that pontusx-node still quotes). The compose `.env.example` and the Helm examples pin that v1 contract, so the signer allows only it. Change the pin when the node moves to contracts 3.x: a wrong pin refuses paid compute before anything is spent. |
-| `ESCROW_ADDRESS` | signer | 0x address | the Helm chart passes `gateway.config.ESCROW_ADDRESS` |  | Give the signer the gateway's pin: the wallet may then fund and authorise only this escrow, and the chain's other known escrows allow only `withdraw` and revoking authorisations. Empty: every escrow of the chain in use. A pin that is no known escrow of the chain (contracts 3.2 or 2.10.0 address book) stops the signer at startup unless `POLICY_FILE` lists it under `escrows` (v2) or `legacyEscrows` (v1). |
+| `ESCROW_ADDRESS` | signer | 0x address | the Helm chart passes `gateway.config.ESCROW_ADDRESS` |  | Give the signer the gateway's pin: the wallet may then fund and authorise only this escrow, and the chain's other known escrows allow only `withdraw` and revoking authorisations. Empty: the gateway’s chain defaults, restricted by the signer policy. A pin that is no known escrow of the chain (contracts 3.2 or 2.10.0 address book) stops the signer at startup unless `POLICY_FILE` lists it under `escrows` (v2) or `legacyEscrows` (v1). |
 | `PONTUSX_WALLET_URL` | gateway | https URL | **required** |  | The organisation's wallet UI; the gateway uses `<url>/api/gateway`. |
 | `PONTUSX_ACCESS_KEY` | gateway | string | one of these two | yes | The organisation's access key (`pxk_...`). |
 | `PONTUSX_ACCESS_KEY_FILE` | gateway | file path | one of these two |  | A mounted file holding the key (preferred). Passed to nautilus as a path, which reads it again after the key is refused, so a rotated key is picked up without a restart. |
@@ -552,7 +551,7 @@ keys go under `config` / `gateway.config` / `signer.config` and secrets under
 | `BAO_SECP_MOUNT` | signer | string | `secp` |  |  |
 | `WALLET_ADDRESS` | signer | 0x address |  |  | The wallet address held by the plugin. |
 | `LOCAL_PRIVATE_KEY` | signer | string |  | yes | Development only: a raw private key for KEY_BACKEND=local. |
-| `POLICY_FILE` | signer | string |  |  | JSON file with the transaction policy (fields in `TxPolicyConfig`, [`libs/tx-policy/policy.ts`](libs/tx-policy/policy.ts)); unknown fields stop the signer. Contracts default to the Ocean address book; caps default to zero. Escrows by generation: `escrows` (v2), `legacyEscrows` (v1), `retiredEscrows` (only `withdraw` and revoking authorisations; defaults to the contracts 2.10.0 escrows that 3.2 replaced, so funds left there can be withdrawn). Every escrow `authorize` needs a token in `paymentTokens`, a payee in `escrowPayees`, and limits within `escrowMaxLockedAmount` (per token; default the token's `maxTokenApprovalPerDay`), `escrowMaxLockSeconds` (default 8 days), `escrowMaxLockCounts` (default 20) and, on v2, an expiry within `escrowMaxExpirySeconds` from now (default 9 days). Expiry 0 (never) is allowed unless `escrowRequireExpiry` is true, because nautilus 2.0.0-beta.4 authorises a new payee without expiry. Revoking (all limits 0) is always allowed. Deposits must be in `paymentTokens`. |
+| `POLICY_FILE` | signer | string |  |  | JSON file with the transaction policy (fields in `TxPolicyConfig`, [`libs/tx-policy/policy.ts`](libs/tx-policy/policy.ts)); unknown fields stop the signer. Contracts default to the Ocean address book; caps default to zero. Escrows by generation: `escrows` (v2), `legacyEscrows` (v1), `retiredEscrows` (only `withdraw` and revoking authorisations; includes all known escrows outside the effective funding allowlist, so funds left there can be withdrawn). Every escrow `authorize` needs a token in `paymentTokens`, a payee in `escrowPayees`, and limits within `escrowMaxLockedAmount` (per token; default the token's `maxTokenApprovalPerDay`), `escrowMaxLockSeconds` (default 8 days), `escrowMaxLockCounts` (default 20) and, on v2, an expiry within `escrowMaxExpirySeconds` from now (default 9 days). Expiry 0 (never) is allowed unless `escrowRequireExpiry` is true, because nautilus 2.0.0-beta.4 authorises a new payee without expiry. Revoking (all limits 0) is always allowed. Deposits must be in `paymentTokens`. |
 | `TLS_CERT` | signer | string |  |  | File path of the signer server certificate. Set by the chart. |
 | `TLS_KEY` | signer | string |  |  | File path. Set by the chart. |
 | `TLS_CLIENT_CA` | signer | string |  |  | CA that issued the gateway's client certificate; enables mandatory mTLS. |
