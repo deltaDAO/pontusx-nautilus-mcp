@@ -170,6 +170,16 @@ describe('concise', () => {
     assert.doesNotMatch(message, /config\.escrow/)
   })
 
+  it('keeps operator guidance on one bounded line for a malformed escrow quote', () => {
+    const escrowAddress = '0x1234\n' + 'untrusted'.repeat(500)
+    const error = new EscrowPaymentNotAllowedError({ escrowAddress } as never, 'escrow-address', 'long detail')
+    const message = concise('starting the compute job', error).message
+    assert.match(message, /quoted escrow contract \(invalid address\)/)
+    assert.doesNotMatch(message, /[\r\n]|untrusted/)
+    assert.ok(message.length < 300)
+    assert.match(message, /ESCROW_ADDRESS.*Nothing was spent\.$/)
+  })
+
   it("keeps nautilus's pricing refusals whole", () => {
     const text = `Datatoken 0x1 has no usable pricing. ${'x'.repeat(400)} Nothing was sent.`
     assert.ok(concise('pricing', new Error(text)).message.endsWith('Nothing was sent.'))
