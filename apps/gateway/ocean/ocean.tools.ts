@@ -48,6 +48,7 @@ import {
   searchDocuments,
   type ServicePrice
 } from './ocean-helpers.js'
+import { publishExchange } from './publish-exchange.js'
 import { paymentTokenRefusal } from './payment-token-check.js'
 import {
   type AccessInput,
@@ -130,15 +131,16 @@ export class OceanTools {
   }
 
   /** Refuses, before confirmation, a PAYMENT_TOKEN the fixed-rate exchange's fee collector does not allow. */
-  private async assertPaymentTokenSellable(ctx: ToolContext, token: string) {
+  private async assertPaymentTokenSellable(ctx: ToolContext, token: string, resumeNft?: string) {
     const nautilus = await this.instance(ctx)
-    const { chainId, fixedRateExchangeAddress } = nautilus.getOceanConfig()
-    if (!fixedRateExchangeAddress) throw new OceanToolError('the chain config has no fixed-rate exchange')
-    const refusal = await paymentTokenRefusal(nautilus.getSigner(), Number(chainId), fixedRateExchangeAddress, token).catch(
-      (error: unknown) => {
-        throw concise('checking PAYMENT_TOKEN on the fixed-rate exchange', error)
-      }
-    )
+    const { chainId } = nautilus.getOceanConfig()
+    let refusal: string | undefined
+    try {
+      const exchange = await publishExchange(nautilus, resumeNft)
+      refusal = await paymentTokenRefusal(nautilus.getSigner(), Number(chainId), exchange, token)
+    } catch (error) {
+      throw concise('checking PAYMENT_TOKEN on the fixed-rate exchange', error)
+    }
     if (refusal) throw new OceanToolError(refusal)
   }
 
@@ -505,7 +507,7 @@ export class OceanTools {
         if (input.pricing.type === 'fixed') {
           const token = await this.nautilus.paymentToken()
           if (Number(input.pricing.price) <= 0) throw new OceanToolError('a fixed price must be more than 0')
-          await this.assertPaymentTokenSellable(ctx, token.address)
+          await this.assertPaymentTokenSellable(ctx, token.address, prepared.resumeNft)
           price = `${input.pricing.price} ${token.symbol} (${token.address}) per datatoken; buyers also pay the exchange's protocol fee`
         }
 
