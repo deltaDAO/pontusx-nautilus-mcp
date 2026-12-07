@@ -225,10 +225,9 @@ export function compilePolicy(config: TxPolicyConfig): CompiledPolicy {
   }
   listed('v2', config.escrows)
   listed('v1', config.legacyEscrows)
-  // An escrow in use is not retired, whatever the defaults say.
+  // Explicit retirement takes precedence over either funding generation.
   for (const raw of config.retiredEscrows ?? []) {
     const escrow = getAddress(raw)
-    if (escrowGenerations.has(escrow)) continue
     escrowGenerations.set(escrow, 'retired')
     add(escrow, 'escrow')
   }
@@ -342,6 +341,8 @@ export async function evaluateTransaction(
       return deny('malformed approve call')
     }
     if (!(await isAllowedSpender(policy, spender, chain))) return deny(`approve to ${spender} is not allowed`)
+    // A retired escrow takes no deposit, so an approval to it would only stand unused.
+    if (policy.escrowGenerations.get(spender) === 'retired') return deny(`approve to retired escrow ${spender} is not allowed`)
     if (kind === 'paymentToken') {
       const cap = config.maxTokenApprovalPerDay[to] ?? config.maxTokenApprovalPerDay[to.toLowerCase()]
       if (cap === undefined) return deny(`no daily approval cap configured for token ${to}`)

@@ -103,12 +103,13 @@ gateway:
     # Empty: devEURAU on OP Sepolia (0xD35141583f374d401fee1BFdDc35910E1D33a588, 6 decimals).
     # Free assets need no payment token.
     PAYMENT_TOKEN: ""
-    # The escrow paid compute funds. Empty: the chain's EnterpriseEscrow in Ocean's address
-    # data (v2 on OP Sepolia). Set it only when the node quotes another one, and then exactly
-    # the one the node quotes: pontusx-node on OP Sepolia still quotes the v1 EnterpriseEscrow
-    # 0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02 (the examples set it). The signer gets the
-    # same pin unless signer.config.ESCROW_ADDRESS sets one. Empty it once the node moves to
-    # contracts 3.x: a wrong pin refuses paid compute before anything is spent.
+    # The only escrow paid compute funds. Empty: the chain's EnterpriseEscrow in Ocean's
+    # address data (v2 on OP Sepolia), and on the chains nautilus lists also the v1 escrow
+    # (OP Sepolia: 0xfa48673a7C36A2A768f89AC1ee8C355D5c367B02, which pontusx-node quotes).
+    # Set, it must be exactly the one the node quotes; the examples pin that v1 contract. The
+    # signer gets the same pin unless signer.config.ESCROW_ADDRESS sets one, and then allows
+    # only that escrow. Change it when the node moves to contracts 3.x: a wrong pin refuses
+    # paid compute before anything is spent.
     ESCROW_ADDRESS: ""
     MAX_PER_ORDER: "0"
     MAX_PER_USER_DAY: "0"
@@ -234,7 +235,7 @@ signer:
     WALLET_ADDRESS: ""
     # The only escrow the wallet may fund and authorise; the chain's other known escrows
     # allow only withdraw and revoking authorisations. Empty: gateway.config.ESCROW_ADDRESS,
-    # or, when that is empty too, every escrow of the chain in use.
+    # or, when that is empty too, the gateway defaults restricted by the signer policy.
     ESCROW_ADDRESS: ""
     RECEIPT_TIMEOUT_SECONDS: "180"
 

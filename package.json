@@ -19,7 +19,7 @@
     "db:check": "drizzle-kit check"
   },
   "dependencies": {
-    "@deltadao/nautilus": "2.0.0-beta.5",
+    "@deltadao/nautilus": "2.0.0-beta.6",
     "@modelcontextprotocol/express": "2.0.2",
     "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/server": "2.4.0",

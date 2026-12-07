@@ -1,5 +1,6 @@
 import type { AssetV5 } from '@oceanprotocol/ddo-js'
 import {
+  EscrowPaymentNotAllowedError,
   getDatatokenForService,
   PolicySessionResolver,
   getOrderPrice,
@@ -7,9 +8,10 @@ import {
   getService,
   getServiceByType,
   getServices,
-  type Nautilus
+  type Nautilus,
+  type PricingConfigWithoutOwner
 } from '@deltadao/nautilus'
-import { parseUnits } from 'ethers'
+import { getAddress, isAddress, parseUnits, ZeroAddress } from 'ethers'
 import { chargedProviderFee, chargedPublishMarketFee, FeeTokenError, inPaymentToken } from './fees.js'
 import type { NautilusService, PaymentToken } from './nautilus.provider.js'
 
@@ -21,16 +23,51 @@ export class OceanToolError extends Error {
 }
 
 /**
+ * New fixed-rate pricing in PAYMENT_TOKEN on the exchange of nautilus's chain config, by
+ * default the chain's `FixedPriceEnterprise`.
+ */
+export function fixedRatePricing(
+  chainConfig: { fixedRateExchangeAddress?: string },
+  token: Pick<PaymentToken, 'address' | 'decimals'>,
+  price: string
+): PricingConfigWithoutOwner {
+  const fixedRateAddress = chainConfig.fixedRateExchangeAddress
+  if (!fixedRateAddress) throw new OceanToolError('the chain config has no fixed-rate exchange')
+  return {
+    type: 'fixed',
+    freCreationParams: {
+      fixedRateAddress,
+      baseTokenAddress: token.address,
+      baseTokenDecimals: token.decimals,
+      datatokenDecimals: 18,
+      fixedRate: price,
+      marketFee: '0',
+      marketFeeCollector: ZeroAddress
+    }
+  }
+}
+
+/**
  * A short message for a nautilus or node error. Messages can quote node or DDO text, so
  * they are cut to one line; the core's output guard redacts what is left.
  */
 export function concise(action: string, error: unknown): Error {
   if (error instanceof OceanToolError) return error
+  if (error instanceof EscrowPaymentNotAllowedError && error.reason === 'escrow-address') {
+    const quoted = (error.payment as { escrowAddress?: unknown } | undefined)?.escrowAddress
+    const address = typeof quoted === 'string' && isAddress(quoted) ? getAddress(quoted) : '(invalid address)'
+    return new OceanToolError(
+      `${action} failed: the node quoted escrow contract ${address}, which the gateway does not fund. ` +
+        "Set ESCROW_ADDRESS to the escrow the node quotes, or leave it empty for the chain's defaults. Nothing was spent."
+    )
+  }
   const e = error as { name?: string; message?: string; opId?: string }
-  const message = String(e?.message ?? error)
+  const full = String(e?.message ?? error)
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 300)
+  // nautilus's pricing refusals explain what to change; keep them whole up to a larger cap.
+  const explained = /has no usable pricing|EnterpriseFeeCollector|Nothing was (sent|spent)\./.test(full)
+  const message = full.slice(0, explained ? 900 : 300)
   const name = e?.name && e.name !== 'Error' ? `${e.name}: ` : ''
   const opId = e?.opId ? ` (opId ${e.opId})` : ''
   return new OceanToolError(`${action} failed: ${name}${message}${opId}`)

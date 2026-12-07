@@ -4,7 +4,7 @@ Status: draft for the G0 review (threat model sign-off), 2026-10-29.
 
 Session tokens (wallet access tokens, ocean-node JWT) are kept **in worker memory only**, never in Postgres, so the database holds no live credential.
 Scope: letting AI agents publish and consume Ocean Enterprise assets through
-`@deltadao/nautilus` 2.0.0-beta.5, against nodes with the native SSI module (pontusx-node:
+`@deltadao/nautilus` 2.0.0-beta.6, against nodes with the native SSI module (pontusx-node:
 ocean-node with walt.id verifier-api2). The customer:
 
 - signs users in with its existing Keycloak,
@@ -95,7 +95,7 @@ needed here.
 
 ### 1.5 Gaia-X participant credentials
 
-What nautilus supports (2.0.0-beta.5):
+What nautilus supports (2.0.0-beta.6):
 - It opens an SSI session at the node (`ssiInitiate`) for every service gated by an
   `SSIpolicyV2` entry and presents through `WalletApi2CredentialProvider` (OpenID4VP 1.0,
   DCQL) from walt.id wallet-api2, with an access key (`withAccessKey`). Nodes with a policy
@@ -487,7 +487,7 @@ Compensating controls:
 - KMS auto-unseal, or Shamir 3-of-5 with shares held offline by different people.
 - The root token revoked after setup.
 - Kubernetes auth for the signer, with a policy allowing only `sign` on its own key (`keys/<address>/sign`). Our plugin has no import or export API at all; generation, listing and deletion are explicitly denied.
-- Escrow `authorize` only to configured payees (`escrowPayees`, the providers of trusted compute nodes), in a payment token, within caps on locked amount, lock time, lock count and (v2) expiry, and only with the escrow generation's own selector. With `ESCROW_ADDRESS` set, only that escrow can be funded and authorised; the others, and the contracts 2.10.0 escrows replaced in 3.2, allow only `withdraw` and revoking.
+- Escrow `authorize` only to configured payees (`escrowPayees`, the providers of trusted compute nodes), in a payment token, within caps on locked amount, lock time, lock count and (v2) expiry, and only with the escrow generation's own selector. Funding is limited to the gateway’s escrow allowlist and to the configured pin when set. Other known escrows allow only `withdraw` and revoking.
 - The key generated inside the plugin.
 - A dedicated, hardened host.
 - Audit devices.

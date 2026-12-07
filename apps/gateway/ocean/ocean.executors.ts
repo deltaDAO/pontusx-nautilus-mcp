@@ -19,7 +19,6 @@ import {
   type UrlFileObject
 } from '@deltadao/nautilus'
 import { and, eq, isNull } from 'drizzle-orm'
-import { ZeroAddress } from 'ethers'
 import type { Logger } from 'pino'
 import { shares } from '../../../libs/db/index.js'
 import {
@@ -61,9 +60,11 @@ import {
   dispositionFileName,
   OceanToolError,
   assertFreeComputeServices,
+  fixedRatePricing,
   priceService,
   safeFileName
 } from './ocean-helpers.js'
+import { publishExchange } from './publish-exchange.js'
 import type { AccessInput, ComputeInput, EditInput, PublishInput, RevokeInput, SetPriceInput } from './ocean.schemas.js'
 import { allowedAddressesOf, type PublishPrepared } from './ocean.tools.js'
 
@@ -154,7 +155,7 @@ export class OceanExecutors {
         .setName(input.serviceType === 'compute' ? 'Compute service' : 'Access service')
         .setTimeout(input.timeoutSeconds)
         .addFile(file)
-        .setPricing(await this.pricing(nautilus, input))
+        .setPricing(await this.pricing(nautilus, input, input.prepared.resumeNft))
       if (input.trustedAlgorithmDids) {
         serviceBuilder.allowRawAlgorithms(false).addTrustedAlgorithms(input.trustedAlgorithmDids.map(did => ({ did })))
       }
@@ -281,23 +282,10 @@ export class OceanExecutors {
     return file
   }
 
-  private async pricing(nautilus: Nautilus, input: PublishInput): Promise<PricingConfigWithoutOwner> {
+  private async pricing(nautilus: Nautilus, input: PublishInput, resumeNft?: string): Promise<PricingConfigWithoutOwner> {
     if (input.pricing.type === 'free') return { type: 'free' }
-    const token = await this.nautilus.paymentToken()
-    const fixedRateAddress = nautilus.getOceanConfig().fixedRateExchangeAddress
-    if (!fixedRateAddress) throw new OceanToolError('the chain config has no fixed-rate exchange')
-    return {
-      type: 'fixed',
-      freCreationParams: {
-        fixedRateAddress,
-        baseTokenAddress: token.address,
-        baseTokenDecimals: token.decimals,
-        datatokenDecimals: 18,
-        fixedRate: input.pricing.price,
-        marketFee: '0',
-        marketFeeCollector: ZeroAddress
-      }
-    }
+    const fixedRateExchangeAddress = await publishExchange(nautilus, resumeNft)
+    return fixedRatePricing({ fixedRateExchangeAddress }, await this.nautilus.paymentToken(), input.pricing.price)
   }
 
   private async removeShare(rowId: string, shareId: string, secretId: string): Promise<string[]> {
