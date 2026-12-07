@@ -449,7 +449,7 @@ export class OceanTools {
       description:
         'Publishes a dataset from the Nextcloud publish folder ({nextcloudPath}) or a URL ({url, headers: {Name: {secretRef}}}) as an Ocean asset with an access or compute service on the configured network (default OP Sepolia). Pricing is free, or a fixed price in the payment token (default devEURAU; see whoami). Only the listed addresses may consume it. With license set to the CC0 legal code URL, licenseName sets the display name and the legal code is attached as a license document with its pinned digest. A human confirms the file, hash, price, terms, tags, node and allow list in the browser before anything is signed.',
       role: 'ocean:publish',
-      annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       input: publishInputSchema,
       handler: async (input, ctx) => {
         this.assertTrustedNode()
@@ -577,7 +577,7 @@ export class OceanTools {
       description:
         "Changes an asset's name, description, author, copyright holder, provider credential URL, license, license document, Gaia-X participant access, access duration, tags or address allow list. license renames the license and keeps its documents. licenseDocumentUrl adds or updates a remote license document; give its SHA-256 and file type in licenseDocumentDetails unless it is the pinned CC0 legal code. The gateway does not fetch the document, so the approval page marks supplied digests as unverified. The allow list cannot become empty. Needs confirmation.",
       role: 'ocean:publish',
-      annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
       input: editInputSchema,
       handler: async (input, ctx) => {
         const { did, ...changes } = input
@@ -628,7 +628,7 @@ export class OceanTools {
       title: 'Set a service price',
       description: 'Changes the fixed price of a service of an asset the organisation owns. Needs confirmation.',
       role: 'ocean:publish',
-      annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
       input: setPriceInputSchema,
       handler: async (input, ctx) => {
         const nautilus = await this.instance(ctx)
@@ -662,7 +662,7 @@ export class OceanTools {
       description:
         'Permanently revokes an asset (lifecycle state REVOKED_BY_PUBLISHER, one-way) and deletes its Nextcloud share links. Needs confirmation.',
       role: 'ocean:publish',
-      annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
       input: revokeInputSchema,
       handler: async (input, ctx) => {
         const nautilus = await this.instance(ctx)
@@ -694,7 +694,7 @@ export class OceanTools {
       description:
         "Orders an access service (paying its price from the organisation wallet if needed) and delivers the file into the user's Nextcloud inbox. Returns the inbox path, never a download URL. Needs confirmation.",
       role: 'ocean:consume',
-      annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       input: accessInputSchema,
       handler: async (input, ctx) => {
         const nautilus = await this.instance(ctx)
@@ -747,7 +747,7 @@ export class OceanTools {
       description:
         'Starts a Compute-to-Data job of an algorithm on a dataset, paying both orders, the node’s provider fees and its escrow from the organisation wallet. The human confirms a ceiling for the node’s part (maxNodeFees, default: what is left of MAX_PER_ORDER after the orders). For a free environment and free services, pass free=true and computeEnv, omitting fee and duration options. Needs confirmation. Poll get_compute_status with the returned job id, then get_compute_result.',
       role: 'ocean:consume',
-      annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       input: computeInputSchema,
       handler: async (input, ctx) => {
         const nautilus = await this.instance(ctx)
@@ -834,7 +834,7 @@ export class OceanTools {
       description:
         "Copies a finished compute job's result (by default outputs.tar) into the user's Nextcloud inbox. Returns the inbox path, never a download URL. Needs confirmation.",
       role: 'ocean:consume',
-      annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       input: computeResultInputSchema,
       handler: async (input, ctx) => {
         await this.assertComputeOwner(input.jobId, ctx)
