@@ -2,14 +2,15 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { access, type AccessConfig, type AccessContext } from '@deltadao/nautilus'
 import { ConfigHelper, Datatoken } from '@oceanprotocol/lib'
-import { toBeHex, ZeroAddress, ZeroHash } from 'ethers'
+import { Interface, toBeHex, ZeroAddress, ZeroHash } from 'ethers'
 import type { GatewayConfig, JobRecord } from '../contracts.js'
 import type { NautilusService } from './nautilus.provider.js'
 import { OceanExecutors } from './ocean.executors.js'
 
 const chainId = 11155420
-const dispenser = new ConfigHelper().getConfig(chainId).dispenserAddress!
-const configuredDispenser = '0x' + '2'.repeat(40)
+const chainConfig = new ConfigHelper().getConfig(chainId)
+const dispenser = '0x' + '2'.repeat(40)
+const router = new Interface(['function isDispenserContract(address) view returns (bool)'])
 
 for (const { name, fresh, fee, placeOrder } of [
   { name: 'refuses a zero-cost reuse before settlement', fresh: false, fee: '0', placeOrder: false },
@@ -26,7 +27,7 @@ for (const { name, fresh, fee, placeOrder } of [
     t.mock.method(Datatoken.prototype, 'getId', async () => 2)
     t.mock.method(Datatoken.prototype, 'getFixedRates', async () => [])
     const paymentToken = '0x' + '1'.repeat(40)
-    assert.notEqual(configuredDispenser, dispenser)
+    assert.notEqual(chainConfig.dispenserAddress, dispenser)
     const order = t.mock.method(Datatoken.prototype, 'buyFromDispenserAndOrder', async () => {
       events.push('order')
       throw new Error('order observed')
@@ -50,8 +51,17 @@ for (const { name, fresh, fee, placeOrder } of [
       getDownloadUrl: async () => events.push('download')
     }
     const context = {
-      signer: { getAddress: async () => ZeroAddress, call: async () => toBeHex(18, 32) },
-      chainConfig: { chainId, dispenserAddress: configuredDispenser },
+      signer: {
+        getAddress: async () => ZeroAddress,
+        call: async ({ to, data }: { to: string; data: string }) => {
+          if (to === chainConfig.routerFactoryAddress) {
+            assert.equal(data, router.encodeFunctionData('isDispenserContract', [dispenser]))
+            return router.encodeFunctionResult('isDispenserContract', [true])
+          }
+          return toBeHex(18, 32)
+        }
+      },
+      chainConfig,
       node: { resolve: async () => asset, forEndpoint: () => serviceNode },
       policySessions: { resolveSession: async () => {
         events.push('present')
