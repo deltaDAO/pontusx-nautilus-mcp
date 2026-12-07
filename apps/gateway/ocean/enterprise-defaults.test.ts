@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
@@ -126,6 +128,25 @@ describe('paymentTokenRefusal', () => {
     assert.deepEqual(allowed.calls, [COLLECTOR])
     const refused = await paymentTokenRefusal(runner(false) as never, OP_SEPOLIA, FIXED_PRICE_ENTERPRISE, DEV_EURAU.address)
     assert.match(refused ?? '', /PAYMENT_TOKEN .* is not allowed by the EnterpriseFeeCollector/)
+  })
+
+  it('checks the collector in ADDRESS_FILE for the same enterprise exchange', async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'ocean-addresses-'))
+    const saved = process.env.ADDRESS_FILE
+    t.after(() => {
+      if (saved === undefined) delete process.env.ADDRESS_FILE
+      else process.env.ADDRESS_FILE = saved
+      rmSync(dir, { recursive: true, force: true })
+    })
+    const customCollector = '0x' + '8'.repeat(40)
+    process.env.ADDRESS_FILE = join(dir, 'addresses.json')
+    writeFileSync(process.env.ADDRESS_FILE, JSON.stringify({
+      optimism_sepolia: { ...opSepolia, EnterpriseFeeCollector: customCollector }
+    }))
+    const refused = runner(false)
+    const reason = await paymentTokenRefusal(refused as never, OP_SEPOLIA, FIXED_PRICE_ENTERPRISE, DEV_EURAU.address)
+    assert.deepEqual(refused.calls, [customCollector])
+    assert.match(reason ?? '', /not allowed/)
   })
 
   it('does not check the plain FixedPrice, nor an exchange without a collector', async () => {

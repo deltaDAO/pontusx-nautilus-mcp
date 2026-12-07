@@ -1,9 +1,5 @@
-import { createRequire } from 'node:module'
+import { ConfigHelper, getOceanArtifactsAddressesByChainId } from '@oceanprotocol/lib'
 import { Contract, type ContractRunner, getAddress, Interface, isAddress, isError, ZeroAddress } from 'ethers'
-
-const require = createRequire(import.meta.url)
-
-type AddressBook = Record<string, Record<string, unknown> & { chainId: number }>
 
 const EXCHANGE = new Interface(['function enterpriseFeeCollector() view returns (address)'])
 const COLLECTOR = ['function isTokenAllowed(address) view returns (bool)']
@@ -22,11 +18,13 @@ export async function paymentTokenRefusal(
   exchange: string,
   token: string
 ): Promise<string | undefined> {
-  const book = require('@oceanprotocol/contracts/addresses/address.json') as AddressBook
-  const chain = Object.values(book).find((entry) => entry.chainId === chainId)
-  if (same(chain?.FixedPrice, exchange)) return undefined
-  const chainEnterprise = same(chain?.FixedPriceEnterprise, exchange)
-  let collector = chainEnterprise && typeof chain?.EnterpriseFeeCollector === 'string' ? chain.EnterpriseFeeCollector : undefined
+  const chain = getOceanArtifactsAddressesByChainId(chainId) as Record<string, unknown> | null
+  const plain = new ConfigHelper().getConfig(chainId)?.fixedRateExchangeAddress
+  if (same(plain, exchange)) return undefined
+  // Nautilus trusts the enterprise entries only when they belong to the same deployment
+  // as ConfigHelper's plain exchange.
+  const chainEnterprise = !!plain && same(chain?.FixedPrice, plain) && same(chain?.FixedPriceEnterprise, exchange)
+  let collector = chainEnterprise && isAddress(chain?.EnterpriseFeeCollector) ? chain.EnterpriseFeeCollector : undefined
   if (!collector) {
     try {
       const result = await runner.call({ to: exchange, data: EXCHANGE.encodeFunctionData('enterpriseFeeCollector') })
