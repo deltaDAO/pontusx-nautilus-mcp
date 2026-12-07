@@ -14,3 +14,5 @@ d2eb131f1b362b562fd6cf3fcba1f9cafc1572dc:apps/gateway/integrations/waltid/presen
 # - dummy pxk_ access key built from repeated characters in the signing-writes test
 82e7c2039b1048fdf5d8c54c7cd9fa515e174e29:apps/gateway/ocean/signing-writes.test.ts:generic-api-key:26
 82b55d14b309db9d98f8634a4439285f8c7c5b93:apps/gateway/ocean/signing-writes.test.ts:generic-api-key:26
+# - dummy pxk_ access key built from repeated characters in the enterprise-defaults test
+51c3e2d8066cd05b9e55684aa14349139cbf29cf:apps/gateway/ocean/enterprise-defaults.test.ts:generic-api-key:35
