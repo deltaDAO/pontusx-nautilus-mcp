@@ -248,7 +248,8 @@ export const signerConfigSchema = z
     /**
      * The escrow paid compute uses, as the gateway's ESCROW_ADDRESS. When set, it is the only
      * escrow the wallet may fund and authorise; the chain's other known escrows allow only
-     * withdraw and revoking authorisations. Empty: every escrow of the chain in use.
+     * withdraw and revoking authorisations. Without a pin, the gateway defaults and the
+     * signer policy must both allow the escrow.
      */
     ESCROW_ADDRESS: address.optional(),
     TLS_CERT: z.string().optional(),

@@ -235,7 +235,7 @@ signer:
     WALLET_ADDRESS: ""
     # The only escrow the wallet may fund and authorise; the chain's other known escrows
     # allow only withdraw and revoking authorisations. Empty: gateway.config.ESCROW_ADDRESS,
-    # or, when that is empty too, every escrow of the chain in use.
+    # or, when that is empty too, the gateway defaults restricted by the signer policy.
     ESCROW_ADDRESS: ""
     RECEIPT_TIMEOUT_SECONDS: "180"
 
