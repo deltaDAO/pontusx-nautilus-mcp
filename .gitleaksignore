@@ -18,3 +18,6 @@ d2eb131f1b362b562fd6cf3fcba1f9cafc1572dc:apps/gateway/integrations/waltid/presen
 51c3e2d8066cd05b9e55684aa14349139cbf29cf:apps/gateway/ocean/enterprise-defaults.test.ts:generic-api-key:35
 # - public OP Sepolia devEURAU contract address used in the signer escrow policy test
 6801ec900ce96a4fe4246ce1086fb6f83c6a1888:libs/tx-policy/policy.test.ts:generic-api-key:368
+# - same two fixtures, re-flagged after the nautilus beta.6 squash merge (#11)
+af905cd07c2b762dde87e5984e36c53a26984722:apps/gateway/ocean/enterprise-defaults.test.ts:generic-api-key:37
+af905cd07c2b762dde87e5984e36c53a26984722:libs/tx-policy/policy.test.ts:generic-api-key:370
