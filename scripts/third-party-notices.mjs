@@ -120,7 +120,7 @@ lines.push(
 
 lines.push('## Components shipped outside npm', '')
 lines.push('| Component | License | How it is shipped |', '| --- | --- | --- |')
-lines.push('| Node.js runtime and Debian packages of `gcr.io/distroless/nodejs22-debian13` | MIT (Node.js); various (Debian packages, incl. LGPL glibc) | Unmodified base image of the container; notices are in the image under `/usr/share/doc` |')
+lines.push('| Node.js runtime and Debian packages of `gcr.io/distroless/nodejs26-debian13` | MIT (Node.js); various (Debian packages, incl. LGPL glibc) | Unmodified base image of the container; notices are in the image under `/usr/share/doc` |')
 lines.push('| OpenBao (`quay.io/openbao/openbao`, optional subchart `openbao` from openbao-helm) | MPL-2.0 | Unmodified upstream image and chart |')
 lines.push('| openbao-plugin-secp256k1 (our maintained fork of github.com/pelipas/vault-plugin-secp256k1, itself based on Kaleido\'s vault-plugin-secrets-ethsign) | Apache-2.0 (Go dependencies: MIT, BSD, ISC, Apache-2.0, MPL-2.0 unmodified; see the plugin\'s THIRD_PARTY_NOTICES.md) | Built from a reviewed commit; LICENSE and NOTICE are copied into the plugin image (`/plugin/`) |')
 lines.push('')

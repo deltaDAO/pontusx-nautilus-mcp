@@ -6,7 +6,7 @@
   "license": "UNLICENSED",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=26.15.0"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
@@ -39,12 +39,12 @@
     "pino": "10.4.0",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2",
-    "undici": "7.30.1",
+    "undici": "7.30.5",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/express": "5.0.6",
-    "@types/node": "22.20.5",
+    "@types/node": "26.6.11",
     "@types/pg": "8.23.1",
     "drizzle-kit": "1.0.0-rc.5",
     "typescript": "5.9.3"

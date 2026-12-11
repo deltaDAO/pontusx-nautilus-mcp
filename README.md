@@ -132,7 +132,7 @@ docker run IMAGE dist/apps/gateway/cli.js migrate  # also: doctor | setup keyclo
 | --- | --- |
 | `apps/gateway`, `apps/signer`, `libs/*` | NestJS 12 monorepo (ESM, pnpm) |
 | `libs/db/migrations` | SQL migrations (drizzle-kit) incl. roles and grants |
-| `Dockerfile` | Multi-stage build, distroless Node 22 runtime, non-root, pinned digests |
+| `Dockerfile` | Multi-stage build, distroless Node 26 runtime, non-root, pinned digests |
 | `charts/nautilus-mcp` | Helm chart (values mirror the config keys; schema; examples) |
 | `deploy/openbao` | Policies, setup script, server config, plugin image, key-ceremony runbook |
 | `deploy/keycloak/realm-partial.json` | Manual alternative to `cli.js setup keycloak` |
@@ -155,11 +155,15 @@ Inside `apps/gateway`:
 
 ## Local development
 
-Requirements: Node.js 22 or later and pnpm (the version pinned in `package.json`, enabled
+Requirements: Node.js 26.15.0 or later and pnpm (the version pinned in `package.json`, enabled
 through corepack). Use pnpm only; the supply-chain settings in `pnpm-workspace.yaml` depend
-on it.
+on it. Node.js 25 and later no longer bundle corepack; install it first (CI and the
+Dockerfile pin `corepack@0.37.0`). To check the tarball before installing it, follow the
+corepack step in the `Dockerfile`: `npm pack`, compare against `COREPACK_SHA512` with
+`sha512sum -c` (macOS: `shasum -a 512 -c`), then install the `.tgz`.
 
 ```sh
+npm install --global --ignore-scripts corepack@0.37.0
 corepack enable
 pnpm install --frozen-lockfile
 pnpm typecheck      # tsc, no output
