@@ -332,8 +332,8 @@ as unmodified upstream images for local testing only.
 | uint8arraylist | 3.0.2 | Apache-2.0 OR MIT | https://github.com/achingbrain/uint8arraylist |
 | uint8arrays | 5.1.1 | Apache-2.0 OR MIT | https://github.com/achingbrain/uint8arrays |
 | uint8arrays | 6.1.1 | Apache-2.0 OR MIT | https://github.com/achingbrain/uint8arrays |
-| undici | 6.29.1 | MIT | https://github.com/nodejs/undici |
-| undici | 7.30.1 | MIT | https://github.com/nodejs/undici |
+| undici | 6.29.2 | MIT | https://github.com/nodejs/undici |
+| undici | 7.30.5 | MIT | https://github.com/nodejs/undici |
 | undici-types | 6.19.2 | MIT | https://github.com/nodejs/undici |
 | undici-types | 8.9.0 | MIT | https://github.com/nodejs/undici |
 | unlimited-timeout | 0.1.0 | MIT | https://github.com/sindresorhus/unlimited-timeout |
@@ -5210,7 +5210,7 @@ OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### undici@6.29.1, undici@7.30.1, undici-types@6.19.2, undici-types@8.9.0
+### undici@6.29.2, undici@7.30.5, undici-types@6.19.2, undici-types@8.9.0
 
 ```text
 MIT License

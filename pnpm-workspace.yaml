@@ -32,6 +32,12 @@ overrides:
   # GHSA-jpvv-r467-5p4w and GHSA-qv5m-9pm6-hqp3 in @hono/node-server <2.1.6, via
   # @modelcontextprotocol/node.
   "@hono/node-server": 2.1.6
+  # undici 6.29.2 fixes CVE-2026-141996 (GHSA-fgj4-8x8v-fqhm, HIGH), CVE-2026-141997
+  # (GHSA-h5rf-4xrf-76mc, HIGH), CVE-2026-139849 (GHSA-5p8q-mfqp-v63m, HIGH) and
+  # CVE-2026-144348 (GHSA-qfv9-2fjm-5p4m, LOW) in 6.29.1, via @digitalbazaar/http-client 4.4.0
+  # (jsonld, @oceanprotocol/ddo-js), which takes ^6.28.0. Not yet in the GitHub Advisory
+  # Database, so pnpm audit does not report them. The direct undici dependency is 7.30.5.
+  "undici@6": 6.29.2
 
 patchedDependencies:
   '@deltadao/nautilus@2.0.0-beta.6': patches/nautilus-free-compute-orders.patch
