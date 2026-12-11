@@ -75,9 +75,28 @@ render() { # render <policy.hcl> -> stdout
 
 mounted() { bao secrets list -format=json | grep -q "\"$1/\""; }
 auth_enabled() { bao auth list -format=json | grep -q "\"$1/\""; }
+case_sensitive_alias() { bao read -format=json "sys/auth/$1/tune" | grep -q '"case_sensitive_alias": *true'; }
+server_version() { # x.y.z of the server (not the CLI), empty if unknown
+  bao status -format=json 2>/dev/null |
+    sed -nE 's/^ *"version": *"v?([0-9]+[.][0-9]+[.][0-9]+).*/\1/p'
+}
+# OpenBao >= 2.6.6 applies case_sensitive_alias (GHSA-fgmw-h9wp-wc7g). Older servers
+# accept the field and report success, but ignore it.
+supports_case_sensitive_alias() {
+  v="$(server_version)"
+  [ -n "$v" ] || return 1
+  printf '%s\n' "$v" | awk -F. '{ exit !(($1 > 2) || ($1 == 2 && $2 > 6) || ($1 == 2 && $2 == 6 && $3 >= 6)) }'
+}
 
 cmd_base() {
   need PLUGIN_SHA256
+  # Fail before changing anything if a new Kubernetes auth mount could not be created
+  # case-sensitive.
+  if [ "${K8S_AUTH}" = "true" ] && ! auth_enabled "${K8S_AUTH_MOUNT}" &&
+    ! supports_case_sensitive_alias; then
+    die "OpenBao >= 2.6.6 is required to create the auth mount ${K8S_AUTH_MOUNT}/" \
+      "with case-sensitive aliases (server reports version '$(server_version)')"
+  fi
 
   log "registering plugin ${PLUGIN_NAME} ${PLUGIN_VERSION} sha256=${PLUGIN_SHA256}"
   bao plugin register -sha256="${PLUGIN_SHA256}" -version="${PLUGIN_VERSION}" \
@@ -111,8 +130,31 @@ cmd_base() {
   fi
   need K8S_NAMESPACE
   need GATEWAY_SA
+  # Entity aliases of this mount are compared case-sensitively (GHSA-fgmw-h9wp-wc7g,
+  # OpenBao >= 2.6.6; the server default is still false). A new mount is created with it
+  # (the 2.6 CLI has no enable flag for it, hence the API call). The server version is
+  # checked at the start of `base`; if the server still did not apply it, the new mount is
+  # removed again, so a rerun does not find a case-insensitive mount. An existing mount
+  # keeps its setting until the operator tunes it (RUNBOOK.md § 2), so it is only reported.
   if ! auth_enabled "${K8S_AUTH_MOUNT}"; then
-    bao auth enable -path="${K8S_AUTH_MOUNT}" kubernetes
+    printf '{"type":"kubernetes","config":{"case_sensitive_alias":true}}' |
+      bao write "sys/auth/${K8S_AUTH_MOUNT}" - >/dev/null
+    if ! case_sensitive_alias "${K8S_AUTH_MOUNT}"; then
+      bao auth disable "${K8S_AUTH_MOUNT}/" >/dev/null ||
+        die "the server ignored case_sensitive_alias on ${K8S_AUTH_MOUNT}/ and the mount" \
+          "could not be removed; disable it by hand (OpenBao >= 2.6.6 is required)"
+      die "the server ignored case_sensitive_alias on ${K8S_AUTH_MOUNT}/; mount removed" \
+        "(OpenBao >= 2.6.6 is required)"
+    fi
+  elif ! case_sensitive_alias "${K8S_AUTH_MOUNT}"; then
+    if supports_case_sensitive_alias; then
+      log "WARNING: auth mount ${K8S_AUTH_MOUNT}/ matches aliases case-insensitively" \
+        "(GHSA-fgmw-h9wp-wc7g); tune it as in deploy/openbao/RUNBOOK.md § 2"
+    else
+      log "WARNING: auth mount ${K8S_AUTH_MOUNT}/ matches aliases case-insensitively" \
+        "(GHSA-fgmw-h9wp-wc7g); upgrade OpenBao to >= 2.6.6, then tune it as in" \
+        "deploy/openbao/RUNBOOK.md § 2"
+    fi
   fi
   if [ -n "${K8S_REVIEWER_JWT_FILE:-}" ]; then
     # OpenBao outside the cluster: a dedicated token-reviewer ServiceAccount token and CA.

@@ -31,7 +31,7 @@ x-node-security: &node-security
 services:
   # --------------------------------------------------------------------- database
   postgres:
-    image: postgres:17.11-alpine3.24@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b
+    image: postgres:17.12-alpine3.24@sha256:df4939fd88f9ee26401fafed5288c170bd5898da6bf640aa904192aed8f18c1c
     environment:
       POSTGRES_DB: nautilus_mcp
       POSTGRES_USER: nautilus
@@ -64,7 +64,7 @@ services:
       - ./secrets/db_owner_url:/run/secrets/db_owner_url:ro
 
   db-roles:
-    image: postgres:17.11-alpine3.24@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b
+    image: postgres:17.12-alpine3.24@sha256:df4939fd88f9ee26401fafed5288c170bd5898da6bf640aa904192aed8f18c1c
     entrypoint: [/bin/sh, /scripts/db-roles.sh]
     volumes:
       - ./secrets/db_owner_url:/run/secrets/db_owner_url:ro
@@ -96,7 +96,7 @@ services:
     restart: "no"
 
   openbao:
-    image: openbao/openbao:2.6.4@sha256:cf2340fc9a22cb9358ca0defd1f39b65673836bd23fe2bb8984a07e11fe13ef4
+    image: openbao/openbao:2.6.6@sha256:91f37e006ca5a1ea274b146c5406e2abfb67e5338267ce56c0874285879d9e2d
     # Dev mode: in memory, unsealed, HTTP. The dev root token is used only by openbao-setup.
     command:
       - server
@@ -123,7 +123,7 @@ services:
       retries: 30
 
   openbao-setup:
-    image: openbao/openbao:2.6.4@sha256:cf2340fc9a22cb9358ca0defd1f39b65673836bd23fe2bb8984a07e11fe13ef4
+    image: openbao/openbao:2.6.6@sha256:91f37e006ca5a1ea274b146c5406e2abfb67e5338267ce56c0874285879d9e2d
     entrypoint: [/bin/sh, /deploy/compose/openbao-dev-setup.sh]
     # Root only to write into the fresh token volumes; it holds no listener and exits.
     user: "0:0"
@@ -143,7 +143,7 @@ services:
 
   # --------------------------------------------------------------------- Keycloak
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.0@sha256:27b3230fbabb8c9ff3c66c864cf09dcd8a41aca82e5100679d109ef0eeb05741
+    image: quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43
     command: [start-dev, --import-realm, --http-port=8080]
     environment:
       KC_HOSTNAME: http://keycloak.localhost:8080
@@ -166,7 +166,7 @@ services:
   # -------------------------------------------------------------------- Nextcloud
   nextcloud:
     # AGPL; the customer's own installation in production. Not bundled, dev only.
-    image: nextcloud:33.0.10-apache@sha256:5ded1127972ea84c29792215f0621c71929ed315cc47be946b489c7a1c1ad305
+    image: nextcloud:33.0.12-apache@sha256:f4a0fdd931e4200a8c02b24e6840d7d3c90ea74e7072e9c9ee920b76be368484
     environment:
       SQLITE_DATABASE: nextcloud
       NEXTCLOUD_ADMIN_USER: ${NEXTCLOUD_ADMIN_USER:-admin}

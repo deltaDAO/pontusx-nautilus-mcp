@@ -108,6 +108,56 @@ audit devices are active, writes the gateway policy and enables Kubernetes auth.
 2.x refuses to enable audit devices through the API: they are declared in the server
 config (`audit "file"` / `audit "socket"` stanzas in `server.hcl` or the Helm values).
 
+### Upgrading the bundled OpenBao (`updateStrategyType: OnDelete`)
+
+`helm upgrade` changes the StatefulSet but restarts no pod. Replace the pods one by one,
+standbys first and the active node last, and wait after each pod until it is unsealed and
+back in the Raft cluster before deleting the next:
+
+```sh
+NS=nautilus-mcp STS=<release>-openbao
+for i in 0 1 2; do   # HA Mode of each pod: standby or active
+  kubectl -n "$NS" exec "$STS-$i" -- bao status | grep -E 'HA Mode|Version'
+done
+kubectl -n "$NS" delete pod "$STS-<standby>"
+kubectl -n "$NS" wait --for=jsonpath='{.status.phase}'=Running pod/"$STS-<standby>" --timeout=5m
+# Shamir: three custodians run `bao operator unseal` in the new pod (KMS: automatic).
+kubectl -n "$NS" wait --for=condition=Ready pod/"$STS-<standby>" --timeout=5m
+kubectl -n "$NS" exec "$STS-<standby>" -- bao status          # Sealed false, Version 2.6.6
+bao operator raft autopilot state   # admin token: Healthy true, every server voter and healthy
+```
+
+Repeat for the other standby, then for the active node (a standby takes over). Never
+delete a pod while another one is sealed or autopilot reports it unhealthy: a three-node
+cluster loses quorum with two nodes down.
+
+### Existing installations: case-sensitive aliases on the Kubernetes auth mount
+
+OpenBao 2.6.6 adds `case_sensitive_alias` per auth mount (GHSA-fgmw-h9wp-wc7g). The
+default is still `false`, also for new mounts, and upgrading does not change existing
+mounts. `setup.sh base` creates a new Kubernetes auth mount with it set (and refuses to
+create one on a server older than 2.6.6); on a mount created before, it only prints a
+warning. Tune that mount once, after every OpenBao node runs 2.6.6 (see above), and read
+the setting back:
+
+```sh
+bao read -format=json sys/auth/kubernetes/tune | grep case_sensitive_alias   # nothing or false: not case-sensitive
+bao auth tune -case-sensitive-alias=true kubernetes/
+# A CLI older than 2.6.6 has no flag for it:
+#   bao write sys/auth/kubernetes/tune case_sensitive_alias=true
+bao read -format=json sys/auth/kubernetes/tune | grep case_sensitive_alias   # "case_sensitive_alias": true
+```
+
+A server older than 2.6.6 answers the tune with `Success!` but does not apply it, so the
+read-back is the check.
+
+The roles use `alias_name_source=serviceaccount_name`, so the aliases are
+`<namespace>/<serviceaccount>`. Kubernetes only allows lowercase names, so no alias
+differs from another only by case and tuning this mount changes no login. Check the other
+auth mounts of the same OpenBao (`bao auth list`) as well, and follow the upstream guide
+(https://openbao.org/docs/guides/case-sensitive-alias/) before tuning a mount whose alias
+names may contain upper case (cert, OIDC, LDAP, userpass).
+
 ## 3. Generate the wallet key inside OpenBao
 
 ```sh

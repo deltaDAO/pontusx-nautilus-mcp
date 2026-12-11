@@ -408,7 +408,10 @@ postgresql:
   cnpg:
     enabled: false
     instances: 3
-    imageName: ghcr.io/cloudnative-pg/postgresql:17.6@sha256:30b304a2e300ed80b6d1b740e4369e9b0f25599fb518de78c01fd9f25531791b
+    # CNPG `system` image (Debian bookworm). The bare `17.x` tags were bullseye and are no
+    # longer published. The default collation is C, so the bullseye -> bookworm glibc
+    # change needs no reindex.
+    imageName: ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:120ee288bfbcf8811217e30541af28f9433eb61b1e2840e9c01e9c2da5650427
     database: nautilus_mcp
     owner: nautilus_owner
     storage:
@@ -443,7 +446,7 @@ openbao:
     image:
       registry: quay.io
       repository: openbao/openbao
-      tag: 2.6.4@sha256:cf2340fc9a22cb9358ca0defd1f39b65673836bd23fe2bb8984a07e11fe13ef4
+      tag: 2.6.6@sha256:91f37e006ca5a1ea274b146c5406e2abfb67e5338267ce56c0874285879d9e2d
     updateStrategyType: OnDelete
     resources:
       requests: { cpu: 250m, memory: 256Mi }
