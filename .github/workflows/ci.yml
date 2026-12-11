@@ -25,8 +25,11 @@ concurrency:
 
 env:
   NODE_VERSION: "26.15.0"
-  # Node.js 25+ no longer bundles corepack; it is installed at this exact version.
+  # Node.js 25+ no longer bundles corepack; it is installed at this exact version, from a
+  # tarball checked against COREPACK_SHA512 (hex of the registry dist.integrity sha512).
+  # Change both together, also in Dockerfile and README.md; a step below fails if they differ.
   COREPACK_VERSION: "0.37.0"
+  COREPACK_SHA512: "514c0655b4f1ef3deda2b51d2625ee957ca16d4e53d4a0a95da984e6897408ea0ed7bf9bae97f6ea3cb97a166f1b42e8e2d8f6291235fdcee8424858196ad38b"
   PNPM_VERSION: "12.15.0"
   HELM_IMAGE: alpine/helm:3.22.0@sha256:70ed3f7b02ab2eee12aa520ad6870305db8a82516b07aff62f5656c657a26e2a
   KUBE_LINTER_IMAGE: stackrox/kube-linter:v0.8.3@sha256:f2bfce7879206d32f69ab6572c376f916643f54ca291ac38cf7d01ef591ff3f9
@@ -62,6 +65,14 @@ jobs:
           grep -Eq '^strictDepBuilds:[[:space:]]*true' "$f"
           grep -Eq '^blockExoticSubdeps:[[:space:]]*true' "$f"
           grep -q '"packageManager": "pnpm@${{ env.PNPM_VERSION }}"' package.json
+          # corepack: the Dockerfile and README pin the same version and sha512 as this
+          # workflow, and the Dockerfile checks the tarball before installing it.
+          echo "$COREPACK_SHA512" | grep -Eqx '[a-f0-9]{128}' || { echo "::error file=.github/workflows/ci.yml::COREPACK_SHA512 is not a hex sha512"; exit 1; }
+          grep -qx "ARG COREPACK_VERSION=${COREPACK_VERSION}" Dockerfile || { echo "::error file=Dockerfile::ARG COREPACK_VERSION differs from ci.yml ($COREPACK_VERSION)"; exit 1; }
+          grep -qx "ARG COREPACK_SHA512=${COREPACK_SHA512}" Dockerfile || { echo "::error file=Dockerfile::ARG COREPACK_SHA512 differs from ci.yml"; exit 1; }
+          grep -q 'sha512sum -c' Dockerfile || { echo "::error file=Dockerfile::corepack tarball is not checked with sha512sum -c"; exit 1; }
+          readme="$(grep -oE 'corepack@[0-9][0-9A-Za-z.+-]*' README.md | sort -u)"
+          [ "$readme" = "corepack@${COREPACK_VERSION}" ] || { echo "::error file=README.md::corepack version(s) $(echo $readme) differ from ci.yml ($COREPACK_VERSION)"; exit 1; }
           # Every minimumReleaseAgeExclude / trustPolicyExclude entry is one exact version
           # (name@x.y.z[-pre][+build]): no bare names, scopes, wildcards, ranges or tags.
           bad="$(awk -v re='^(@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*@[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z.-]+)?([+][0-9A-Za-z.-]+)?$' '
@@ -82,7 +93,12 @@ jobs:
 
       - name: Enable pnpm ${{ env.PNPM_VERSION }} (corepack ${{ env.COREPACK_VERSION }})
         run: |
-          npm install --global --ignore-scripts "corepack@${COREPACK_VERSION}"
+          set -eu
+          cd "$RUNNER_TEMP"
+          npm pack --silent "corepack@${COREPACK_VERSION}"
+          echo "${COREPACK_SHA512}  corepack-${COREPACK_VERSION}.tgz" | sha512sum -c -
+          npm install --global --ignore-scripts "./corepack-${COREPACK_VERSION}.tgz"
+          cd "$GITHUB_WORKSPACE"
           corepack enable && corepack prepare "pnpm@${PNPM_VERSION}" --activate
 
       - name: Install (frozen lockfile)

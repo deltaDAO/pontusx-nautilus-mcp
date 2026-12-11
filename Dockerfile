@@ -23,9 +23,19 @@ ENV CI=true \
 WORKDIR /src
 
 # pnpm comes from corepack, pinned to the exact version in package.json#packageManager.
-# Node.js 25+ no longer bundles corepack, so it is installed at a pinned version first
-# (keep in step with COREPACK_VERSION in .github/workflows/ci.yml).
-RUN npm install --global --ignore-scripts corepack@0.37.0 && \
+# Node.js 25+ no longer bundles corepack, so it is installed first at a pinned version, from
+# a tarball whose sha512 is checked before npm installs it.
+# To update: change COREPACK_VERSION and COREPACK_SHA512 together, here, in
+# .github/workflows/ci.yml (CI fails if they differ) and in README.md. The hex sha512 is
+# the registry integrity decoded:
+#   npm view corepack@<version> dist.integrity | sed 's/^sha512-//' | base64 -d | xxd -p -c 256
+ARG COREPACK_VERSION=0.37.0
+ARG COREPACK_SHA512=514c0655b4f1ef3deda2b51d2625ee957ca16d4e53d4a0a95da984e6897408ea0ed7bf9bae97f6ea3cb97a166f1b42e8e2d8f6291235fdcee8424858196ad38b
+RUN cd /tmp && \
+    npm pack --silent "corepack@${COREPACK_VERSION}" && \
+    echo "${COREPACK_SHA512}  corepack-${COREPACK_VERSION}.tgz" | sha512sum -c - && \
+    npm install --global --ignore-scripts "./corepack-${COREPACK_VERSION}.tgz" && \
+    rm "corepack-${COREPACK_VERSION}.tgz" && \
     corepack enable && corepack prepare pnpm@12.15.0 --activate
 
 # Dependencies first, for layer caching. pnpm-workspace.yaml carries the supply-chain

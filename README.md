@@ -158,10 +158,12 @@ Inside `apps/gateway`:
 Requirements: Node.js 26 or later and pnpm (the version pinned in `package.json`, enabled
 through corepack). Use pnpm only; the supply-chain settings in `pnpm-workspace.yaml` depend
 on it. Node.js 25 and later no longer bundle corepack; install it first (CI and the
-Dockerfile pin `corepack@0.37.0`).
+Dockerfile pin `corepack@0.37.0`). To check the tarball before installing it, follow the
+corepack step in the `Dockerfile`: `npm pack`, compare against `COREPACK_SHA512` with
+`sha512sum -c` (macOS: `shasum -a 512 -c`), then install the `.tgz`.
 
 ```sh
-npm install --global corepack@0.37.0
+npm install --global --ignore-scripts corepack@0.37.0
 corepack enable
 pnpm install --frozen-lockfile
 pnpm typecheck      # tsc, no output
