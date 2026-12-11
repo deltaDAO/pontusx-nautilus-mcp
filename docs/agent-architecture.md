@@ -462,7 +462,7 @@ originally Kaleido's ethsign):
     reachable. go-jose v4.1.6 and x/net v0.62.0 clear the HIGH findings Trivy reported
     (deltaDAO/openbao-plugin-secp256k1#1).
   - Dependencies are vendored and the build runs without network, reproducibly (amd64
-    `762486bd…`, arm64 `2131771d…`).
+    `47d5fee0…`, arm64 `e7f81f8b…`).
 - **Licenses:** all 51 linked modules are MIT, BSD, ISC, Apache-2.0 or MPL-2.0 (unmodified).
   We ship LICENSE, NOTICE (Kaleido attribution), the modifications are marked in each file
   and in the CHANGELOG, and THIRD_PARTY_NOTICES lists every module.
