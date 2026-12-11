@@ -8,8 +8,9 @@
 # Base images are pinned by digest (security gate G1). To update one, look up the new
 # digest with `docker buildx imagetools inspect <image>:<tag>` and change both tag and digest.
 
-ARG BUILD_IMAGE=node:22.23.4-bookworm-slim@sha256:4b150b48b4116e2a22f2c39cc27025fbf4f153e2078fd3b14d159fdb5c7279da
-ARG RUNTIME_IMAGE=gcr.io/distroless/nodejs22-debian13:nonroot@sha256:df9874dc88ade797f8d64afe03815591fc71eb3d8d4a86bf2bda04275b21dab1
+# The build image uses the same Debian release as the runtime (trixie = debian13).
+ARG BUILD_IMAGE=node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818
+ARG RUNTIME_IMAGE=gcr.io/distroless/nodejs26-debian13:nonroot@sha256:98f3e55809fbef854a14bbcfc7a83e70906ff818643b60ff1c997a1c9ff49ac9
 
 # ---------------------------------------------------------------------------------------
 FROM ${BUILD_IMAGE} AS build
@@ -22,7 +23,10 @@ ENV CI=true \
 WORKDIR /src
 
 # pnpm comes from corepack, pinned to the exact version in package.json#packageManager.
-RUN corepack enable && corepack prepare pnpm@12.15.0 --activate
+# Node.js 25+ no longer bundles corepack, so it is installed at a pinned version first
+# (keep in step with COREPACK_VERSION in .github/workflows/ci.yml).
+RUN npm install --global --ignore-scripts corepack@0.37.0 && \
+    corepack enable && corepack prepare pnpm@12.15.0 --activate
 
 # Dependencies first, for layer caching. pnpm-workspace.yaml carries the supply-chain
 # settings (minimumReleaseAge, trustPolicy, strictDepBuilds); they apply here as in CI.

@@ -19,11 +19,6 @@ minimumReleaseAgeExclude:
   # dispenser, and the node's Escrow v1 accepted without config.escrow.
   # Reviewed 2026-12-04; drop after 2026-12-07.
   - "@deltadao/nautilus@2.0.0-beta.6"
-# Reviewed exceptions to trustPolicy. Each entry is pinned to one version and states why.
-trustPolicyExclude:
-  # Type definitions only (no runtime code), required by @types/node@22; published by the
-  # undici maintainers without provenance. Reviewed 2026-10-29.
-  - undici-types@6.21.0
 # Security overrides of transitive dependencies. Each entry states the advisory it fixes.
 overrides:
   # CVE-2026-113872 (HIGH) in multer 2.4.0, via @nestjs/platform-express 12.2.0.
