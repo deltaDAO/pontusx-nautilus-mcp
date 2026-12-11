@@ -196,6 +196,11 @@ docker compose up -d --build
 docker compose ps
 ```
 
+When an update changes the plugin build, `.env.example` lists a new `OPENBAO_PLUGIN_SHA256`.
+Copy the value for your platform into your `.env` before `docker compose up -d --build`;
+with the old value `openbao-plugin` refuses to install the new binary and OpenBao does not
+start.
+
 | URL | What |
 | --- | --- |
 | http://localhost:3000/mcp | MCP endpoint (gateway) |

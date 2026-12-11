@@ -248,3 +248,54 @@ Run this drill once before go-live (G3) and time it. Target: steps 1-3 in under 
 | per release | plugin sha256 unchanged (or reviewed); image digests signed; `/security-review` of the diff |
 | quarterly | unseal/recovery custodians still available; restore test of Raft snapshots |
 | yearly | key rotation; revocation drill |
+
+## 8. Upgrading the plugin image
+
+A new plugin build (another plugin commit or Go toolchain) produces a binary with a new
+sha256. Nothing forces the upgrade: an OpenBao keeps running with the plugin image and
+`EXPECTED_SHA256` it was installed with, also across an OpenBao upgrade. The sha256 is
+checked in two places, and both must change together:
+
+- the init container copies the binary only if it matches `EXPECTED_SHA256` from the Helm
+  values (an old image with a new value, or the reverse, keeps the pod from starting);
+- the plugin catalog in OpenBao's storage holds the sha256 given to `setup.sh base`, and
+  OpenBao checks the binary against it every time it starts the plugin. A binary that does
+  not match fails with `checksums did not match`, and the `secp` mount cannot sign until
+  the catalog is updated.
+
+Only the active node runs the plugin. To roll out:
+
+1. Build the plugin image as in section 0, have a second person rebuild it to the same
+   sha256, push it and sign it with cosign.
+2. In one change of the Helm values, pin the new image digest
+   (`openbao.server.extraInitContainers[0].image`) **and** the new `EXPECTED_SHA256` for
+   the node architecture. `helm upgrade` restarts no OpenBao pod (`OnDelete`).
+3. Replace the standbys one by one (`bao status` in each pod: `HA Mode standby`). After
+   deleting a pod, unseal its replacement (Shamir; KMS unseals by itself), wait until it
+   is Ready and `bao operator raft autopilot state` reports every server healthy, then
+   go on with the next one. Never delete a pod while another one is sealed or unhealthy.
+   The standbys now hold the new binary; the active node still runs the old one, so
+   signing continues.
+4. Update the catalog right before switching the active node. The running plugin process
+   is not checked again, so the active node keeps signing with the old binary:
+   ```sh
+   bao plugin register -sha256=<new sha256> -version=v1.0.0 -command=secpsign secret secpsign
+   ```
+   Do not run `bao plugin reload` or `setup.sh base` yet: on the old active node the
+   reload would start the old binary against the new sha256 and fail. Go to step 5 without
+   delay, as any plugin restart on the old active node fails until then.
+5. Delete the active pod. A standby with the new binary takes over and starts the plugin
+   against the new catalog entry; unseal the replacement pod and wait for Raft health.
+6. Run `setup.sh base` with `PLUGIN_SHA256=<new sha256>` (it registers the same entry again
+   and reloads the plugin; the mounts, policies and roles stay as they are).
+7. Check the catalog and sign a test digest with the admin token:
+   ```sh
+   bao plugin info -version=v1.0.0 secret secpsign | grep sha256   # the new sha256
+   bao write -field=signature secp/keys/<wallet address>/sign \
+     digest=0x0000000000000000000000000000000000000000000000000000000000000001
+   ```
+
+The signing gap is the leader election in step 5. Without step 4 the gap lasts from the
+switch of the active node until `setup.sh base` has re-registered the plugin (the signer
+gets 500/404 errors from the `secp` mount meanwhile). For compose, see the
+`OPENBAO_PLUGIN_SHA256` note in `deploy/compose/.env.example`.
