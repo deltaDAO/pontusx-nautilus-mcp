@@ -41,10 +41,15 @@ case "$*" in
   policy\ write\ *) cat >/dev/null ;;
   "write sys/auth/"*" -")
     m="${2#sys/auth/}"
-    cat >/dev/null
-    [ ! -e "$S/auth.$m" ] || { echo "path is already in use at $m/" >&2; exit 2; }
+    [ ! -e "$S/auth.$m" ] || { cat >/dev/null; echo "path is already in use at $m/" >&2; exit 2; }
+    # Keep the creation payload for the test to inspect. A server that applies the field
+    # sets it only when the request's config carries case_sensitive_alias as boolean true.
+    cat > "$S/create.$m.json"
     echo false > "$S/auth.$m"
-    [ "${BAO_STUB_TUNE}" = ignore ] || echo true > "$S/auth.$m" ;;
+    if [ "${BAO_STUB_TUNE}" != ignore ] &&
+      grep -Eq '"config": *\{[^}]*"case_sensitive_alias": *true[,}]' "$S/create.$m.json"; then
+      echo true > "$S/auth.$m"
+    fi ;;
   "read -format=json sys/auth/"*"/tune")
     m="${3#sys/auth/}"; m="${m%/tune}"
     case "${BAO_STUB_TUNE}" in
@@ -80,6 +85,12 @@ run_base() {
   set -e
 }
 has_mount() { [ -e "$1/auth.kubernetes" ]; }
+# created_tuned <state dir>: the mount was created as a kubernetes mount whose config sets
+# case_sensitive_alias to boolean true.
+created_tuned() {
+  grep -q '"type": *"kubernetes"' "$1/create.kubernetes.json" &&
+    grep -Eq '"config": *\{[^}]*"case_sensitive_alias": *true[,}]' "$1/create.kubernetes.json"
+}
 
 # 1. The server accepts and ignores the field: every run fails and leaves no mount.
 st="${WORK}/ignore"
@@ -95,10 +106,10 @@ done
 # 2. The server applies the field: base succeeds and keeps the mount, without a warning.
 st="${WORK}/apply"
 run_base apply "$st"
-if [ "$rc" -eq 0 ] && has_mount "$st" && ! printf '%s' "$out" | grep -q WARNING; then
-  pass "apply: succeeds, mount kept"
+if [ "$rc" -eq 0 ] && has_mount "$st" && created_tuned "$st" && ! printf '%s' "$out" | grep -q WARNING; then
+  pass "apply: succeeds, mount created with case_sensitive_alias true and kept"
 else
-  fail "apply: rc=$rc"; printf '%s\n' "$out"
+  fail "apply: rc=$rc payload=$(cat "$st/create.kubernetes.json" 2>/dev/null || echo none)"; printf '%s\n' "$out"
 fi
 
 # 3. The read-back is denied: not reported as false, the new mount is kept; a rerun warns

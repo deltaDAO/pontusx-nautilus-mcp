@@ -124,19 +124,32 @@ OLD_UID="$(kubectl -n "$NS" get pod "$POD" -o jsonpath='{.metadata.uid}')"
 kubectl -n "$NS" delete pod "$POD" --wait=true
 # The StatefulSet controller creates the replacement shortly after the deletion returns;
 # `kubectl wait` fails with NotFound until it exists, so wait (up to 5 min) for a pod with
-# a new UID first.
-n=0
-until uid="$(kubectl -n "$NS" get pod "$POD" -o jsonpath='{.metadata.uid}' 2>/dev/null)" &&
-  [ -n "$uid" ] && [ "$uid" != "$OLD_UID" ]; do
-  n=$((n + 1)); [ "$n" -lt 150 ] || { echo "no replacement for $POD after 5 min" >&2; break; }
-  sleep 2
-done
-kubectl -n "$NS" wait --for=jsonpath='{.status.phase}'=Running pod/"$POD" --timeout=5m
+# a new UID first. On timeout the function fails and the chain below stops there.
+replacement_up() {
+  n=0
+  until uid="$(kubectl -n "$NS" get pod "$POD" -o jsonpath='{.metadata.uid}' 2>/dev/null)" &&
+    [ -n "$uid" ] && [ "$uid" != "$OLD_UID" ]; do
+    n=$((n + 1)); [ "$n" -lt 150 ] || { echo "no replacement for $POD after 5 min" >&2; return 1; }
+    sleep 2
+  done
+  echo "replacement $POD has UID $uid (old: $OLD_UID)"
+}
+replacement_up &&
+  kubectl -n "$NS" wait --for=jsonpath='{.status.phase}'=Running pod/"$POD" --timeout=5m &&
+  echo "$POD is Running: unseal it"
 # Shamir: three custodians run `bao operator unseal` in the new pod (KMS: automatic).
-kubectl -n "$NS" wait --for=condition=Ready pod/"$POD" --timeout=5m
-kubectl -n "$NS" exec "$POD" -- bao status          # Sealed false, Version 2.6.6
-bao operator raft autopilot state   # admin token: Healthy true, every server voter and healthy
+# Then: bao status shows Sealed false and Version 2.6.6; autopilot (admin token) shows
+# Healthy true and every server a voter and healthy.
+kubectl -n "$NS" wait --for=condition=Ready pod/"$POD" --timeout=5m &&
+  kubectl -n "$NS" exec "$POD" -- bao status &&
+  bao operator raft autopilot state
 ```
+
+If `replacement_up` or a wait fails, the rollout step ends there: do not unseal, do not
+delete another pod. Find out why the StatefulSet has not recreated or started the pod
+(`kubectl -n "$NS" describe statefulset "$STS"`, `kubectl -n "$NS" get events`), then
+resume with the same `replacement_up && ...` chain in the same shell (`OLD_UID` still holds
+the deleted pod's UID). Go on only after it has printed the new UID and `Running`.
 
 Repeat for the other standby, then for the active node (a standby takes over). Never
 delete a pod while another one is sealed or autopilot reports it unhealthy: a three-node
