@@ -66,13 +66,41 @@ jobs:
           grep -Eq '^blockExoticSubdeps:[[:space:]]*true' "$f"
           grep -q '"packageManager": "pnpm@${{ env.PNPM_VERSION }}"' package.json
           # corepack: the Dockerfile and README pin the same version and sha512 as this
-          # workflow, and the Dockerfile checks the tarball before installing it.
+          # workflow, and both check the tarball before installing it. Every comparison
+          # is a fixed-string match of a whole line.
+          echo "$COREPACK_VERSION" | grep -Eqx '[0-9]+[.][0-9]+[.][0-9]+' || { echo "::error file=.github/workflows/ci.yml::COREPACK_VERSION is not an exact x.y.z version"; exit 1; }
           echo "$COREPACK_SHA512" | grep -Eqx '[a-f0-9]{128}' || { echo "::error file=.github/workflows/ci.yml::COREPACK_SHA512 is not a hex sha512"; exit 1; }
-          grep -qx "ARG COREPACK_VERSION=${COREPACK_VERSION}" Dockerfile || { echo "::error file=Dockerfile::ARG COREPACK_VERSION differs from ci.yml ($COREPACK_VERSION)"; exit 1; }
-          grep -qx "ARG COREPACK_SHA512=${COREPACK_SHA512}" Dockerfile || { echo "::error file=Dockerfile::ARG COREPACK_SHA512 differs from ci.yml"; exit 1; }
-          grep -q 'sha512sum -c' Dockerfile || { echo "::error file=Dockerfile::corepack tarball is not checked with sha512sum -c"; exit 1; }
-          readme="$(grep -oE 'corepack@[0-9][0-9A-Za-z.+-]*' README.md | sort -u)"
-          [ "$readme" = "corepack@${COREPACK_VERSION}" ] || { echo "::error file=README.md::corepack version(s) $(echo $readme) differ from ci.yml ($COREPACK_VERSION)"; exit 1; }
+          # once(file, line): the file has the line exactly once, and no other line that
+          # starts like it (the text up to and including the first "=").
+          once() {
+            [ "$(grep -cxF -- "$2" "$1")" = 1 ] || return 1
+            [ "$(grep -cF -- "${2%%=*}=" "$1")" = 1 ]
+          }
+          once Dockerfile "ARG COREPACK_VERSION=${COREPACK_VERSION}" || { echo "::error file=Dockerfile::ARG COREPACK_VERSION is missing, repeated or differs from ci.yml ($COREPACK_VERSION)"; exit 1; }
+          once Dockerfile "ARG COREPACK_SHA512=${COREPACK_SHA512}" || { echo "::error file=Dockerfile::ARG COREPACK_SHA512 is missing, repeated or differs from ci.yml"; exit 1; }
+          grep -qF 'echo "${COREPACK_SHA512}  corepack-${COREPACK_VERSION}.tgz" | sha512sum -c - && \' Dockerfile || { echo "::error file=Dockerfile::corepack tarball is not checked with sha512sum -c"; exit 1; }
+          # README: the setup block assigns both pins as literals, once, and runs exactly
+          # these commands (install and enable only after the check passed). No other
+          # corepack install command appears.
+          once README.md "COREPACK_VERSION=${COREPACK_VERSION}" || { echo "::error file=README.md::COREPACK_VERSION=$COREPACK_VERSION is missing, repeated or not a literal"; exit 1; }
+          once README.md "COREPACK_SHA512=${COREPACK_SHA512}" || { echo "::error file=README.md::COREPACK_SHA512 is missing, repeated, not a literal or differs from ci.yml"; exit 1; }
+          block="$(awk '/^COREPACK_VERSION=/ {p = 1} p {print} p && /^  corepack enable$/ {exit}' README.md)"
+          expected="$(printf '%s\n' \
+            "COREPACK_VERSION=${COREPACK_VERSION}" \
+            "COREPACK_SHA512=${COREPACK_SHA512}" \
+            'corepack_dir="$(mktemp -d)" &&' \
+            '  (cd "$corepack_dir" &&' \
+            '    npm pack --silent "corepack@${COREPACK_VERSION}" &&' \
+            '    echo "${COREPACK_SHA512}  corepack-${COREPACK_VERSION}.tgz" | shasum -a 512 -c - &&' \
+            '    npm install --global --ignore-scripts "./corepack-${COREPACK_VERSION}.tgz") &&' \
+            '  rm -rf "$corepack_dir" &&' \
+            '  corepack enable')"
+          [ "$block" = "$expected" ] || { echo "::error file=README.md::the corepack setup block differs from the verified sequence"; diff <(echo "$expected") <(echo "$block") || true; exit 1; }
+          bad="$(grep -E '(npm|pnpm|yarn|bun)[[:space:]]+(install|i|add|exec|x|dlx)[[:space:]].*corepack|npx[[:space:]].*corepack' README.md \
+            | grep -vxF '    npm install --global --ignore-scripts "./corepack-${COREPACK_VERSION}.tgz") &&' || true)"
+          [ -z "$bad" ] || { echo "::error file=README.md::unverified corepack install: $bad"; exit 1; }
+          bad="$(grep -oE 'corepack@[^[:space:]`"'"'"')]*' README.md | grep -vxF -e "corepack@${COREPACK_VERSION}" -e 'corepack@${COREPACK_VERSION}' || true)"
+          [ -z "$bad" ] || { echo "::error file=README.md::corepack reference(s) $(echo $bad) differ from ci.yml ($COREPACK_VERSION)"; exit 1; }
           # Every minimumReleaseAgeExclude / trustPolicyExclude entry is one exact version
           # (name@x.y.z[-pre][+build]): no bare names, scopes, wildcards, ranges or tags.
           bad="$(awk -v re='^(@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*@[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z.-]+)?([+][0-9A-Za-z.-]+)?$' '

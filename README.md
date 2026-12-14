@@ -157,14 +157,23 @@ Inside `apps/gateway`:
 
 Requirements: Node.js 26.15.0 or later and pnpm (the version pinned in `package.json`, enabled
 through corepack). Use pnpm only; the supply-chain settings in `pnpm-workspace.yaml` depend
-on it. Node.js 25 and later no longer bundle corepack; install it first (CI and the
-Dockerfile pin `corepack@0.37.0`). To check the tarball before installing it, follow the
-corepack step in the `Dockerfile`: `npm pack`, compare against `COREPACK_SHA512` with
-`sha512sum -c` (macOS: `shasum -a 512 -c`), then install the `.tgz`.
+on it. Node.js 25 and later no longer bundle corepack, so install it first, at the version
+and sha512 that CI and the `Dockerfile` pin. The commands below download the tarball, check
+it, and install it only if the check passes (`--ignore-scripts`: no install scripts run).
+`shasum` ships with macOS and with Perl on Linux; on a Linux without it, use
+`sha512sum -c -` instead. CI fails if the version or hash here differs from
+`.github/workflows/ci.yml`.
 
 ```sh
-npm install --global --ignore-scripts corepack@0.37.0
-corepack enable
+COREPACK_VERSION=0.37.0
+COREPACK_SHA512=514c0655b4f1ef3deda2b51d2625ee957ca16d4e53d4a0a95da984e6897408ea0ed7bf9bae97f6ea3cb97a166f1b42e8e2d8f6291235fdcee8424858196ad38b
+corepack_dir="$(mktemp -d)" &&
+  (cd "$corepack_dir" &&
+    npm pack --silent "corepack@${COREPACK_VERSION}" &&
+    echo "${COREPACK_SHA512}  corepack-${COREPACK_VERSION}.tgz" | shasum -a 512 -c - &&
+    npm install --global --ignore-scripts "./corepack-${COREPACK_VERSION}.tgz") &&
+  rm -rf "$corepack_dir" &&
+  corepack enable
 pnpm install --frozen-lockfile
 pnpm typecheck      # tsc, no output
 pnpm build          # compiles to dist/
