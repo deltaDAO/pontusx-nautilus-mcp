@@ -119,11 +119,22 @@ NS=nautilus-mcp STS=<release>-openbao
 for i in 0 1 2; do   # HA Mode of each pod: standby or active
   kubectl -n "$NS" exec "$STS-$i" -- bao status | grep -E 'HA Mode|Version'
 done
-kubectl -n "$NS" delete pod "$STS-<standby>"
-kubectl -n "$NS" wait --for=jsonpath='{.status.phase}'=Running pod/"$STS-<standby>" --timeout=5m
+POD="$STS-<standby>"
+OLD_UID="$(kubectl -n "$NS" get pod "$POD" -o jsonpath='{.metadata.uid}')"
+kubectl -n "$NS" delete pod "$POD" --wait=true
+# The StatefulSet controller creates the replacement shortly after the deletion returns;
+# `kubectl wait` fails with NotFound until it exists, so wait (up to 5 min) for a pod with
+# a new UID first.
+n=0
+until uid="$(kubectl -n "$NS" get pod "$POD" -o jsonpath='{.metadata.uid}' 2>/dev/null)" &&
+  [ -n "$uid" ] && [ "$uid" != "$OLD_UID" ]; do
+  n=$((n + 1)); [ "$n" -lt 150 ] || { echo "no replacement for $POD after 5 min" >&2; break; }
+  sleep 2
+done
+kubectl -n "$NS" wait --for=jsonpath='{.status.phase}'=Running pod/"$POD" --timeout=5m
 # Shamir: three custodians run `bao operator unseal` in the new pod (KMS: automatic).
-kubectl -n "$NS" wait --for=condition=Ready pod/"$STS-<standby>" --timeout=5m
-kubectl -n "$NS" exec "$STS-<standby>" -- bao status          # Sealed false, Version 2.6.6
+kubectl -n "$NS" wait --for=condition=Ready pod/"$POD" --timeout=5m
+kubectl -n "$NS" exec "$POD" -- bao status          # Sealed false, Version 2.6.6
 bao operator raft autopilot state   # admin token: Healthy true, every server voter and healthy
 ```
 
@@ -138,14 +149,15 @@ default is still `false`, also for new mounts, and upgrading does not change exi
 mounts. `setup.sh base` creates a new Kubernetes auth mount with it set (and refuses to
 create one on a server older than 2.6.6); on a mount created before, it only prints a
 warning. Tune that mount once, after every OpenBao node runs 2.6.6 (see above), and read
-the setting back:
+the setting back. Use the same `K8S_AUTH_MOUNT` as for `setup.sh` (default `kubernetes`):
 
 ```sh
-bao read -format=json sys/auth/kubernetes/tune | grep case_sensitive_alias   # nothing or false: not case-sensitive
-bao auth tune -case-sensitive-alias=true kubernetes/
+M="${K8S_AUTH_MOUNT:-kubernetes}"
+bao read -format=json "sys/auth/$M/tune" | grep case_sensitive_alias   # nothing or false: not case-sensitive
+bao auth tune -case-sensitive-alias=true "$M/"
 # A CLI older than 2.6.6 has no flag for it:
-#   bao write sys/auth/kubernetes/tune case_sensitive_alias=true
-bao read -format=json sys/auth/kubernetes/tune | grep case_sensitive_alias   # "case_sensitive_alias": true
+#   bao write "sys/auth/$M/tune" case_sensitive_alias=true
+bao read -format=json "sys/auth/$M/tune" | grep case_sensitive_alias   # "case_sensitive_alias": true
 ```
 
 A server older than 2.6.6 answers the tune with `Success!` but does not apply it, so the

@@ -264,6 +264,19 @@ jobs:
         run: docker compose -f deploy/compose/docker-compose.yml -f deploy/compose/compose.demo.yaml --env-file deploy/compose/.env.example config -q
 
   # ------------------------------------------------------------------------------------
+  openbao-setup:
+    name: setup.sh base regression (stub bao)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # A server that accepts case_sensitive_alias but ignores it must make every run fail
+      # and leave no auth mount behind; an unreadable tune is not treated as false.
+      - run: sh deploy/openbao/test/setup-base-test.sh
+
+  # ------------------------------------------------------------------------------------
   image:
     name: image build, Trivy (vulnerabilities + licenses), SBOM
     runs-on: ubuntu-24.04

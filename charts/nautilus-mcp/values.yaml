@@ -411,6 +411,12 @@ postgresql:
     # CNPG `system` image (Debian bookworm). The bare `17.x` tags were bullseye and are no
     # longer published. The default collation is C, so the bullseye -> bookworm glibc
     # change needs no reindex.
+    # After updating to 17.12: if you take incremental backups (pg_basebackup --incremental),
+    # existing incremental backups are not trustworthy. Take a new full backup and use it as
+    # the basis for later incrementals. The 17.12 REINDEX notes (bpchar btree, GIN,
+    # gist_trgm_ops) do not apply to this chart's migrations. Coming from an older 17.x, also
+    # read the migration notes of every release in between:
+    # https://www.postgresql.org/docs/release/17.12/
     imageName: ghcr.io/cloudnative-pg/postgresql:17.12-system-bookworm@sha256:120ee288bfbcf8811217e30541af28f9433eb61b1e2840e9c01e9c2da5650427
     database: nautilus_mcp
     owner: nautilus_owner

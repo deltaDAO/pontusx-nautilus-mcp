@@ -31,6 +31,9 @@ x-node-security: &node-security
 services:
   # --------------------------------------------------------------------- database
   postgres:
+    # After updating to 17.12: incremental backups taken before are not trustworthy; take a
+    # new full backup as the basis for later incrementals.
+    # https://www.postgresql.org/docs/release/17.12/
     image: postgres:17.12-alpine3.24@sha256:df4939fd88f9ee26401fafed5288c170bd5898da6bf640aa904192aed8f18c1c
     environment:
       POSTGRES_DB: nautilus_mcp

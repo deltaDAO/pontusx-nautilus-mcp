@@ -75,7 +75,20 @@ render() { # render <policy.hcl> -> stdout
 
 mounted() { bao secrets list -format=json | grep -q "\"$1/\""; }
 auth_enabled() { bao auth list -format=json | grep -q "\"$1/\""; }
-case_sensitive_alias() { bao read -format=json "sys/auth/$1/tune" | grep -q '"case_sensitive_alias": *true'; }
+# case_sensitive_alias <mount>: 0 set to true, 1 false or not reported (read succeeded),
+# 2 the tune endpoint could not be read. A transient failure is retried; a denied read is not.
+case_sensitive_alias() {
+  n=0
+  while ! tune="$(bao read -format=json "sys/auth/$1/tune" 2>&1)"; do
+    n=$((n + 1))
+    if [ "$n" -ge 3 ] || printf '%s' "$tune" | grep -qi 'permission denied'; then
+      log "could not read sys/auth/$1/tune: $(printf '%s' "$tune" | tail -n 3)"
+      return 2
+    fi
+    sleep 2
+  done
+  printf '%s' "$tune" | grep -q '"case_sensitive_alias": *true'
+}
 server_version() { # x.y.z of the server (not the CLI), empty if unknown
   bao status -format=json 2>/dev/null |
     sed -nE 's/^ *"version": *"v?([0-9]+[.][0-9]+[.][0-9]+).*/\1/p'
@@ -139,14 +152,26 @@ cmd_base() {
   if ! auth_enabled "${K8S_AUTH_MOUNT}"; then
     printf '{"type":"kubernetes","config":{"case_sensitive_alias":true}}' |
       bao write "sys/auth/${K8S_AUTH_MOUNT}" - >/dev/null
-    if ! case_sensitive_alias "${K8S_AUTH_MOUNT}"; then
+    csa=0; case_sensitive_alias "${K8S_AUTH_MOUNT}" || csa=$?
+    if [ "$csa" -eq 1 ]; then
       bao auth disable "${K8S_AUTH_MOUNT}/" >/dev/null ||
         die "the server ignored case_sensitive_alias on ${K8S_AUTH_MOUNT}/ and the mount" \
           "could not be removed; disable it by hand (OpenBao >= 2.6.6 is required)"
       die "the server ignored case_sensitive_alias on ${K8S_AUTH_MOUNT}/; mount removed" \
         "(OpenBao >= 2.6.6 is required)"
+    elif [ "$csa" -ne 0 ]; then
+      # Unknown, not false: the mount may be correct, so it is not removed.
+      die "created ${K8S_AUTH_MOUNT}/ but could not verify case_sensitive_alias (the token" \
+        "needs read on sys/auth/${K8S_AUTH_MOUNT}/tune). The mount was left in place; check" \
+        "it as in deploy/openbao/RUNBOOK.md § 2 (tune it if false), then rerun"
     fi
-  elif ! case_sensitive_alias "${K8S_AUTH_MOUNT}"; then
+  else
+    csa=0; case_sensitive_alias "${K8S_AUTH_MOUNT}" || csa=$?
+  fi
+  if [ "$csa" -eq 2 ]; then
+    log "WARNING: could not verify case_sensitive_alias on the existing auth mount" \
+      "${K8S_AUTH_MOUNT}/ (GHSA-fgmw-h9wp-wc7g); check it as in deploy/openbao/RUNBOOK.md § 2"
+  elif [ "$csa" -eq 1 ]; then
     if supports_case_sensitive_alias; then
       log "WARNING: auth mount ${K8S_AUTH_MOUNT}/ matches aliases case-insensitively" \
         "(GHSA-fgmw-h9wp-wc7g); tune it as in deploy/openbao/RUNBOOK.md § 2"
