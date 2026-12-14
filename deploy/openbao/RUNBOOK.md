@@ -263,7 +263,51 @@ checked in two places, and both must change together:
   not match fails with `checksums did not match`, and the `secp` mount cannot sign until
   the catalog is updated.
 
-Only the active node runs the plugin. To roll out:
+Only the active node runs the plugin.
+
+### Operator shell for this section
+
+Every step below runs in one shell that has the deployment's original setup environment.
+`setup.sh base` in step 6 rewrites the gateway policy, the Kubernetes auth config and the
+gateway role from these variables. Started without them, it rewrites the policy and then
+stops with `K8S_NAMESPACE is required`; started with different values, it rebinds the
+role or overwrites the auth config (for example without the token-reviewer JWT of an
+OpenBao outside the cluster). Take the values
+from the record of the original setup (section 2), set them first, and check them against
+OpenBao before step 1:
+
+```sh
+# Talk to the active node only, through the chart's -active Service (the signer uses it
+# too). From a workstation: kubectl -n <namespace> port-forward svc/<release>-openbao-active 8200:8200
+export BAO_ADDR=https://127.0.0.1:8200 BAO_CACERT=<CA of the OpenBao listener>
+export BAO_TOKEN=<short-lived admin token, as in section 2>   # in the shell only
+export PLUGIN_SHA256=<new sha256 for the node architecture>
+export K8S_NAMESPACE=<namespace> SIGNER_SA=<release>-signer GATEWAY_SA=<release>-gateway
+# Every other variable that was set for the original `setup.sh base`, with the same value,
+# for example AUDIT_SOCKET_ADDRESS, KV_MOUNT, TOKEN_AUDIENCE, K8S_HOST, SIGNER_ROLE,
+# K8S_AUTH, and K8S_REVIEWER_JWT_FILE plus K8S_CA_CERT_FILE for an OpenBao outside the
+# cluster. Then fill in the defaults of setup.sh for the names used in steps 4 to 7:
+export PLUGIN_NAME="${PLUGIN_NAME:-secpsign}" PLUGIN_VERSION="${PLUGIN_VERSION:-v1.0.0}" \
+       SECP_MOUNT="${SECP_MOUNT:-secp}" K8S_AUTH_MOUNT="${K8S_AUTH_MOUNT:-kubernetes}" \
+       GATEWAY_ROLE="${GATEWAY_ROLE:-nautilus-mcp-gateway}"
+
+# Check: the catalog entry exists (old sha256), the mount uses it, and the role and auth
+# config match the variables above.
+bao plugin info -version="$PLUGIN_VERSION" secret "$PLUGIN_NAME" | grep sha256
+bao read -format=json "sys/mounts/$SECP_MOUNT" | grep -E '"(type|plugin_version|running_plugin_version)"'   # $PLUGIN_NAME, $PLUGIN_VERSION
+bao read "auth/$K8S_AUTH_MOUNT/role/$GATEWAY_ROLE" | grep -E 'bound_service_account|audience'
+bao read "auth/$K8S_AUTH_MOUNT/config" | grep kubernetes_host
+```
+
+Use this endpoint for every `bao` command and every test signature until the rollout is
+done, never a standby pod. From step 3 on, the replaced standbys hold the new binary while
+the catalog still has the old sha256: they log `checksums did not match` for the
+`$SECP_MOUNT/` mount, and a request sent straight to such a standby can return 404 for the
+mount even though the active node signs. These messages are expected until step 5.
+After step 4 the same happens the other way round on the old active node if its plugin
+restarts.
+
+### Rollout
 
 1. Build the plugin image as in section 0, have a second person rebuild it to the same
    sha256, push it and sign it with cosign.
@@ -276,22 +320,31 @@ Only the active node runs the plugin. To roll out:
    go on with the next one. Never delete a pod while another one is sealed or unhealthy.
    The standbys now hold the new binary; the active node still runs the old one, so
    signing continues.
-4. Update the catalog right before switching the active node. The running plugin process
-   is not checked again, so the active node keeps signing with the old binary:
+4. Update the catalog entry that the mount uses, right before switching the active node.
+   The running plugin process is not checked again, so the active node keeps signing with
+   the old binary:
    ```sh
-   bao plugin register -sha256=<new sha256> -version=v1.0.0 -command=secpsign secret secpsign
+   bao plugin register -sha256="$PLUGIN_SHA256" -version="$PLUGIN_VERSION" \
+     -command="$PLUGIN_NAME" secret "$PLUGIN_NAME"
    ```
    Do not run `bao plugin reload` or `setup.sh base` yet: on the old active node the
    reload would start the old binary against the new sha256 and fail. Go to step 5 without
    delay, as any plugin restart on the old active node fails until then.
 5. Delete the active pod. A standby with the new binary takes over and starts the plugin
    against the new catalog entry; unseal the replacement pod and wait for Raft health.
-6. Run `setup.sh base` with `PLUGIN_SHA256=<new sha256>` (it registers the same entry again
-   and reloads the plugin; the mounts, policies and roles stay as they are).
-7. Check the catalog and sign a test digest with the admin token:
+   The `-active` Service now points at the new active node (a port-forward to it has to
+   be restarted).
+6. In the same shell, run `setup.sh base` from this repository. With the environment
+   above it registers the same entry again and reloads the plugin; the mounts, policies
+   and roles stay as they are:
    ```sh
-   bao plugin info -version=v1.0.0 secret secpsign | grep sha256   # the new sha256
-   bao write -field=signature secp/keys/<wallet address>/sign \
+   deploy/openbao/setup.sh base
+   ```
+7. Check the catalog and sign a test digest with the admin token, through the `-active`
+   Service:
+   ```sh
+   bao plugin info -version="$PLUGIN_VERSION" secret "$PLUGIN_NAME" | grep sha256   # the new sha256
+   bao write -field=signature "$SECP_MOUNT/keys/<wallet address>/sign" \
      digest=0x0000000000000000000000000000000000000000000000000000000000000001
    ```
 
