@@ -80,11 +80,11 @@ jobs:
           once Dockerfile "ARG COREPACK_SHA512=${COREPACK_SHA512}" || { echo "::error file=Dockerfile::ARG COREPACK_SHA512 is missing, repeated or differs from ci.yml"; exit 1; }
           grep -qF 'echo "${COREPACK_SHA512}  corepack-${COREPACK_VERSION}.tgz" | sha512sum -c - && \' Dockerfile || { echo "::error file=Dockerfile::corepack tarball is not checked with sha512sum -c"; exit 1; }
           # README: the setup block assigns both pins as literals, once, and runs exactly
-          # these commands (install and enable only after the check passed). No other
-          # corepack install command appears.
+          # these commands, chained with && (install, enable and pnpm only after the check
+          # passed). No other corepack install command appears.
           once README.md "COREPACK_VERSION=${COREPACK_VERSION}" || { echo "::error file=README.md::COREPACK_VERSION=$COREPACK_VERSION is missing, repeated or not a literal"; exit 1; }
           once README.md "COREPACK_SHA512=${COREPACK_SHA512}" || { echo "::error file=README.md::COREPACK_SHA512 is missing, repeated, not a literal or differs from ci.yml"; exit 1; }
-          block="$(awk '/^COREPACK_VERSION=/ {p = 1} p {print} p && /^  corepack enable$/ {exit}' README.md)"
+          block="$(awk '/^COREPACK_VERSION=/ {p = 1} p {print} p && /^  pnpm test$/ {exit}' README.md)"
           expected="$(printf '%s\n' \
             "COREPACK_VERSION=${COREPACK_VERSION}" \
             "COREPACK_SHA512=${COREPACK_SHA512}" \
@@ -94,7 +94,11 @@ jobs:
             '    echo "${COREPACK_SHA512}  corepack-${COREPACK_VERSION}.tgz" | shasum -a 512 -c - &&' \
             '    npm install --global --ignore-scripts "./corepack-${COREPACK_VERSION}.tgz") &&' \
             '  rm -rf "$corepack_dir" &&' \
-            '  corepack enable')"
+            '  corepack enable &&' \
+            '  pnpm install --frozen-lockfile &&' \
+            '  pnpm typecheck &&' \
+            '  pnpm build &&' \
+            '  pnpm test')"
           [ "$block" = "$expected" ] || { echo "::error file=README.md::the corepack setup block differs from the verified sequence"; diff <(echo "$expected") <(echo "$block") || true; exit 1; }
           bad="$(grep -E '(npm|pnpm|yarn|bun)[[:space:]]+(install|i|add|exec|x|dlx)[[:space:]].*corepack|npx[[:space:]].*corepack' README.md \
             | grep -vxF '    npm install --global --ignore-scripts "./corepack-${COREPACK_VERSION}.tgz") &&' || true)"

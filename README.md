@@ -160,6 +160,8 @@ through corepack). Use pnpm only; the supply-chain settings in `pnpm-workspace.y
 on it. Node.js 25 and later no longer bundle corepack, so install it first, at the version
 and sha512 that CI and the `Dockerfile` pin. The commands below download the tarball, check
 it, and install it only if the check passes (`--ignore-scripts`: no install scripts run).
+Every step is chained with `&&`, so the block stops at the first failure and pnpm never
+runs after a failed check.
 `shasum` ships with macOS and with Perl on Linux; on a Linux without it, use
 `sha512sum -c -` instead. CI fails if the version or hash here differs from
 `.github/workflows/ci.yml`.
@@ -173,12 +175,16 @@ corepack_dir="$(mktemp -d)" &&
     echo "${COREPACK_SHA512}  corepack-${COREPACK_VERSION}.tgz" | shasum -a 512 -c - &&
     npm install --global --ignore-scripts "./corepack-${COREPACK_VERSION}.tgz") &&
   rm -rf "$corepack_dir" &&
-  corepack enable
-pnpm install --frozen-lockfile
-pnpm typecheck      # tsc, no output
-pnpm build          # compiles to dist/
-pnpm test           # builds, then runs the node:test suites in dist/
+  corepack enable &&
+  pnpm install --frozen-lockfile &&
+  pnpm typecheck &&
+  pnpm build &&
+  pnpm test
 ```
+
+`pnpm typecheck` runs tsc and prints nothing on success, `pnpm build` compiles to `dist/`,
+and `pnpm test` builds and then runs the node:test suites in `dist/`. The block has no inline
+comments, so it also pastes into a zsh without `interactivecomments`.
 
 | Script | What it does |
 | --- | --- |
