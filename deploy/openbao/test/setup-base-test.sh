@@ -1,14 +1,16 @@
 #!/bin/sh
 # Regression test of `setup.sh base` around case_sensitive_alias on a new Kubernetes auth
 # mount (GHSA-fgmw-h9wp-wc7g). A stub `bao` CLI stands in for the server; it reports
-# version 2.6.6, so the version precheck passes, and the tune read-back is controlled by
-# BAO_STUB_TUNE:
+# version BAO_STUB_VERSION (default 2.6.6, which passes the version precheck), and the tune
+# read-back is controlled by BAO_STUB_TUNE:
 #   ignore  the server accepts the field but ignores it (reads back false)
 #   apply   the server applies it (reads back true)
 #   deny    reading the tune endpoint is denied
 #   flaky   the first read fails with a transient error, later reads return true
+# Requires jq.
 # Run: sh deploy/openbao/test/setup-base-test.sh
 set -eu
+command -v jq >/dev/null 2>&1 || { echo "setup-base-test.sh: jq is required" >&2; exit 1; }
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SETUP="${HERE}/../setup.sh"
@@ -21,6 +23,8 @@ cat > "${WORK}/bin/bao" <<'STUB'
 # Stub of the bao CLI for setup-base-test.sh. State: one file per auth mount in $BAO_STUB_STATE.
 set -eu
 S="${BAO_STUB_STATE}"
+V="${BAO_STUB_VERSION:-2.6.6}"
+printf '%s\n' "$*" >> "$S/calls"
 mounts_json() {
   printf '{"token/":{"type":"token"}'
   for f in "$S"/auth.*; do
@@ -31,8 +35,8 @@ mounts_json() {
 }
 case "$*" in
   "token lookup") exit 0 ;;
-  "status -format=json") printf '{\n  "sealed": false,\n  "version": "2.6.6"\n}\n' ;;
-  "status") printf 'Sealed          false\nVersion         2.6.6\n' ;;
+  "status -format=json") printf '{\n  "sealed": false,\n  "version": "%s"\n}\n' "$V" ;;
+  "status") printf 'Sealed          false\nVersion         %s\n' "$V" ;;
   "auth list -format=json") mounts_json ;;
   "secrets list -format=json") printf '{}\n' ;;
   "audit list -format=json") printf '{"file/":{"type":"file"}}\n' ;;
@@ -47,7 +51,7 @@ case "$*" in
     cat > "$S/create.$m.json"
     echo false > "$S/auth.$m"
     if [ "${BAO_STUB_TUNE}" != ignore ] &&
-      grep -Eq '"config": *\{[^}]*"case_sensitive_alias": *true[,}]' "$S/create.$m.json"; then
+      jq -e '.config.case_sensitive_alias == true' "$S/create.$m.json" >/dev/null; then
       echo true > "$S/auth.$m"
     fi ;;
   "read -format=json sys/auth/"*"/tune")
@@ -73,11 +77,12 @@ fails=0
 pass() { printf 'ok   %s\n' "$*"; }
 fail() { printf 'FAIL %s\n' "$*"; fails=$((fails + 1)); }
 
-# run_base <tune mode> <state dir> -> sets rc and out
+# run_base <tune mode> <state dir> [server version] -> sets rc and out
 run_base() {
   mkdir -p "$2"
   set +e
   out="$(PATH="${WORK}/bin:${PATH}" BAO_STUB_STATE="$2" BAO_STUB_TUNE="$1" \
+    BAO_STUB_VERSION="${3:-2.6.6}" \
     BAO_TOKEN=stub PLUGIN_SHA256=0000000000000000000000000000000000000000000000000000000000000000 \
     K8S_NAMESPACE=nautilus-mcp GATEWAY_SA=nautilus-mcp-gateway K8S_AUTH_MOUNT=kubernetes \
     sh "${SETUP}" base 2>&1)"
@@ -88,8 +93,8 @@ has_mount() { [ -e "$1/auth.kubernetes" ]; }
 # created_tuned <state dir>: the mount was created as a kubernetes mount whose config sets
 # case_sensitive_alias to boolean true.
 created_tuned() {
-  grep -q '"type": *"kubernetes"' "$1/create.kubernetes.json" &&
-    grep -Eq '"config": *\{[^}]*"case_sensitive_alias": *true[,}]' "$1/create.kubernetes.json"
+  jq -e '.type == "kubernetes" and .config.case_sensitive_alias == true' \
+    "$1/create.kubernetes.json" >/dev/null 2>&1
 }
 
 # 1. The server accepts and ignores the field: every run fails and leaves no mount.
@@ -147,6 +152,39 @@ if [ "$rc" -eq 0 ] && has_mount "$st" && printf '%s' "$out" | grep -q 'WARNING: 
   pass "existing untuned mount: warns, kept"
 else
   fail "existing untuned mount: rc=$rc"; printf '%s\n' "$out"
+fi
+
+# 6. Version precheck. case_sensitive_alias is applied from 2.6.6 in the 2.6 series and
+#    from 2.7.3 in the 2.7 series; 2.7.0 to 2.7.2 ignore it. A server without it is refused
+#    before anything is changed (no plugin registered, no mount); the others pass.
+for v in 2.6.5 2.7.0 2.7.2 v2.7.2 2.7.0-beta1; do
+  st="${WORK}/refuse-$v"
+  run_base apply "$st" "$v"
+  if [ "$rc" -ne 0 ] && ! has_mount "$st" && ! grep -q '^plugin register' "$st/calls" &&
+    printf '%s' "$out" | grep -q '2.7.3 or later is required'; then
+    pass "version $v: refused before any change"
+  else
+    fail "version $v: rc=$rc mount=$(has_mount "$st" && echo present || echo absent)"; printf '%s\n' "$out"
+  fi
+done
+for v in 2.6.6 2.7.3 v2.7.3 2.8.0 2.10.0 3.0.0; do
+  st="${WORK}/accept-$v"
+  run_base apply "$st" "$v"
+  if [ "$rc" -eq 0 ] && has_mount "$st" && created_tuned "$st"; then
+    pass "version $v: accepted, mount created with case_sensitive_alias true"
+  else
+    fail "version $v: rc=$rc"; printf '%s\n' "$out"
+  fi
+done
+
+# 7. An existing untuned mount on 2.7.2 is reported with the upgrade hint, not as tunable.
+st="${WORK}/existing-2.7.2"
+mkdir -p "$st"; echo false > "$st/auth.kubernetes"
+run_base apply "$st" 2.7.2
+if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'upgrade to OpenBao 2.6.6 or later'; then
+  pass "existing untuned mount on 2.7.2: warns to upgrade first"
+else
+  fail "existing untuned mount on 2.7.2: rc=$rc"; printf '%s\n' "$out"
 fi
 
 [ "$fails" -eq 0 ] || { echo "${fails} check(s) failed"; exit 1; }
