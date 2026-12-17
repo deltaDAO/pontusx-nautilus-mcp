@@ -263,7 +263,8 @@ checked in two places, and both must change together:
   not match fails with `checksums did not match`, and the `secp` mount cannot sign until
   the catalog is updated.
 
-Only the active node runs the plugin.
+Only the active node signs; standbys also load the plugin when they mount `secp/`, so
+their plugin errors during the rollout below are expected.
 
 ### Operator shell for this section
 
@@ -394,3 +395,9 @@ The signing gap is the leader election in step 5. Without step 4 the gap lasts f
 switch of the active node until `setup.sh base` has re-registered the plugin (the signer
 gets 500/404 errors from the `secp` mount meanwhile). For compose, see the
 `OPENBAO_PLUGIN_SHA256` note in `deploy/compose/.env.example`.
+
+If an OpenBao upgrade (section 2, "Upgrading the bundled OpenBao") is pending as well, do
+both in one rotation, so each pod is replaced and unsealed once instead of twice: in step
+2, pin the new OpenBao image together with the new plugin image and `EXPECTED_SHA256`,
+then follow steps 3 to 7. Once every pod runs the new OpenBao, tune the Kubernetes auth
+mount as in section 2, "Existing installations: case-sensitive aliases".
