@@ -300,7 +300,7 @@ as unmodified upstream images for local testing only.
 | safe-buffer | 5.2.1 | MIT | https://github.com/feross/safe-buffer |
 | safe-stable-stringify | 2.5.0 | MIT | https://github.com/BridgeAR/safe-stable-stringify |
 | safer-buffer | 2.1.2 | MIT | https://github.com/ChALkeR/safer-buffer |
-| semver | 7.8.5 | ISC | https://github.com/npm/node-semver |
+| semver | 7.8.6 | ISC | https://github.com/npm/node-semver |
 | send | 1.2.1 | MIT | https://github.com/pillarjs/send |
 | serve-static | 2.2.1 | MIT | https://github.com/expressjs/serve-static |
 | setimmediate | 1.0.5 | MIT | https://github.com/YuzuJS/setImmediate |
@@ -3495,7 +3495,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### lru-cache@6.0.0, once@1.4.0, semver@7.8.5, wrappy@1.0.2, yallist@4.0.0
+### lru-cache@6.0.0, once@1.4.0, semver@7.8.6, wrappy@1.0.2, yallist@4.0.0
 
 ```text
 The ISC License
