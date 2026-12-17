@@ -78,7 +78,14 @@ jobs:
           }
           once Dockerfile "ARG COREPACK_VERSION=${COREPACK_VERSION}" || { echo "::error file=Dockerfile::ARG COREPACK_VERSION is missing, repeated or differs from ci.yml ($COREPACK_VERSION)"; exit 1; }
           once Dockerfile "ARG COREPACK_SHA512=${COREPACK_SHA512}" || { echo "::error file=Dockerfile::ARG COREPACK_SHA512 is missing, repeated or differs from ci.yml"; exit 1; }
-          grep -qF 'echo "${COREPACK_SHA512}  corepack-${COREPACK_VERSION}.tgz" | sha512sum -c - && \' Dockerfile || { echo "::error file=Dockerfile::corepack tarball is not checked with sha512sum -c"; exit 1; }
+          grep -qxF '    echo "${COREPACK_SHA512}  corepack-${COREPACK_VERSION}.tgz" | sha512sum -c - && \' Dockerfile || { echo "::error file=Dockerfile::corepack tarball is not checked with sha512sum -c"; exit 1; }
+          grep -qxF '    npm install --global --ignore-scripts "./corepack-${COREPACK_VERSION}.tgz" && \' Dockerfile || { echo "::error file=Dockerfile::corepack is not installed from the checked tarball with --ignore-scripts"; exit 1; }
+          # Dockerfile base images: the build stage is node:$NODE_VERSION and the runtime is
+          # distroless nodejs<major of NODE_VERSION>, both pinned by digest. A stale pin (for
+          # example from a merge conflict) would otherwise ship another Node.js with every
+          # other check green.
+          grep -qE "^ARG BUILD_IMAGE=node:${NODE_VERSION}-[a-z]+-slim@sha256:[0-9a-f]{64}\$" Dockerfile || { echo "::error file=Dockerfile::BUILD_IMAGE is not node:${NODE_VERSION} pinned by digest"; exit 1; }
+          grep -qE "^ARG RUNTIME_IMAGE=gcr\.io/distroless/nodejs${NODE_VERSION%%.*}-debian[0-9]+:nonroot@sha256:[0-9a-f]{64}\$" Dockerfile || { echo "::error file=Dockerfile::RUNTIME_IMAGE is not distroless nodejs${NODE_VERSION%%.*} pinned by digest"; exit 1; }
           # README: the setup block assigns both pins as literals, once, and runs exactly
           # these commands, chained with && (install, enable and pnpm only after the check
           # passed). No other corepack install command appears.
