@@ -112,14 +112,30 @@ config (`audit "file"` / `audit "socket"` stanzas in `server.hcl` or the Helm va
 
 `helm upgrade` changes the StatefulSet but restarts no pod. Replace the pods one by one,
 standbys first and the active node last, and wait after each pod until it is unsealed and
-back in the Raft cluster before deleting the next:
+back in the Raft cluster before deleting the next.
+
+The chart derives the OpenBao names from the release: `<release>-openbao`, or the release
+name alone if it already contains `openbao`, or `openbao.fullnameOverride` if set. Look the
+StatefulSet up through the `-active` Service's labels instead of typing the name, and stop
+if the lookup does not print exactly one Service. `bao operator raft autopilot state` at
+the end runs on the workstation against the active node: port-forward the `-active`
+Service and set `BAO_ADDR`, `BAO_CACERT` and a short-lived admin `BAO_TOKEN` (section 2)
+in this shell first:
 
 ```sh
-NS=nautilus-mcp STS=<release>-openbao
+NS=<namespace> RELEASE=<helm release name>
+BAO_ACTIVE_SVC="$(kubectl -n "$NS" get svc -o name \
+  -l app.kubernetes.io/name=openbao,app.kubernetes.io/instance="$RELEASE",openbao-active=true)"
+echo "$BAO_ACTIVE_SVC"
+BAO_STS="${BAO_ACTIVE_SVC#service/}"; BAO_STS="${BAO_STS%-active}"
+kubectl -n "$NS" get statefulset "$BAO_STS"
+# In a second terminal: kubectl -n "$NS" port-forward "$BAO_ACTIVE_SVC" 8200:8200
+export BAO_ADDR=https://127.0.0.1:8200 BAO_CACERT=<CA of the OpenBao listener>
+export BAO_TOKEN=<short-lived admin token, as in section 2>   # in the shell only
 for i in 0 1 2; do   # HA Mode of each pod: standby or active
-  kubectl -n "$NS" exec "$STS-$i" -- bao status | grep -E 'HA Mode|Version'
+  kubectl -n "$NS" exec "$BAO_STS-$i" -- bao status | grep -E 'HA Mode|Version'
 done
-POD="$STS-<standby>"
+POD="$BAO_STS-<standby>"
 OLD_UID="$(kubectl -n "$NS" get pod "$POD" -o jsonpath='{.metadata.uid}')"
 kubectl -n "$NS" delete pod "$POD" --wait=true
 # The StatefulSet controller creates the replacement shortly after the deletion returns;
@@ -147,7 +163,7 @@ kubectl -n "$NS" wait --for=condition=Ready pod/"$POD" --timeout=5m &&
 
 If `replacement_up` or a wait fails, the rollout step ends there: do not unseal, do not
 delete another pod. Find out why the StatefulSet has not recreated or started the pod
-(`kubectl -n "$NS" describe statefulset "$STS"`, `kubectl -n "$NS" get events`), then
+(`kubectl -n "$NS" describe statefulset "$BAO_STS"`, `kubectl -n "$NS" get events`), then
 resume with the same `replacement_up && ...` chain in the same shell (`OLD_UID` still holds
 the deleted pod's UID). Go on only after it has printed the new UID and `Running`.
 
@@ -157,24 +173,25 @@ cluster loses quorum with two nodes down.
 
 ### Existing installations: case-sensitive aliases on the Kubernetes auth mount
 
-OpenBao 2.6.6 adds `case_sensitive_alias` per auth mount (GHSA-fgmw-h9wp-wc7g). The
-default is still `false`, also for new mounts, and upgrading does not change existing
-mounts. `setup.sh base` creates a new Kubernetes auth mount with it set (and refuses to
-create one on a server older than 2.6.6); on a mount created before, it only prints a
-warning. Tune that mount once, after every OpenBao node runs 2.6.6 (see above), and read
-the setting back. Use the same `K8S_AUTH_MOUNT` as for `setup.sh` (default `kubernetes`):
+OpenBao 2.6.6 and 2.7.3 add `case_sensitive_alias` per auth mount (GHSA-fgmw-h9wp-wc7g;
+2.7.0 to 2.7.2 do not have it). The default is still `false`, also for new mounts, and
+upgrading does not change existing mounts. `setup.sh base` creates a new Kubernetes auth
+mount with it set (and refuses to create one on a server older than 2.6.6, or on 2.7.0 to
+2.7.2); on a mount created before, it only prints a warning. Tune that mount once, after
+every OpenBao node runs 2.6.6 (see above), and read the setting back. Use the same
+`K8S_AUTH_MOUNT` as for `setup.sh` (default `kubernetes`):
 
 ```sh
 M="${K8S_AUTH_MOUNT:-kubernetes}"
 bao read -format=json "sys/auth/$M/tune" | grep case_sensitive_alias   # nothing or false: not case-sensitive
 bao auth tune -case-sensitive-alias=true "$M/"
-# A CLI older than 2.6.6 has no flag for it:
+# A CLI older than 2.6.6, or 2.7.0 to 2.7.2, has no flag for it:
 #   bao write "sys/auth/$M/tune" case_sensitive_alias=true
 bao read -format=json "sys/auth/$M/tune" | grep case_sensitive_alias   # "case_sensitive_alias": true
 ```
 
-A server older than 2.6.6 answers the tune with `Success!` but does not apply it, so the
-read-back is the check.
+A server older than 2.6.6, or on 2.7.0 to 2.7.2, answers the tune with `Success!` but does
+not apply it, so the read-back is the check.
 
 The roles use `alias_name_source=serviceaccount_name`, so the aliases are
 `<namespace>/<serviceaccount>`. Kubernetes only allows lowercase names, so no alias
