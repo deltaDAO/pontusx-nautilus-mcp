@@ -8,8 +8,9 @@
 # Base images are pinned by digest (security gate G1). To update one, look up the new
 # digest with `docker buildx imagetools inspect <image>:<tag>` and change both tag and digest.
 
-ARG BUILD_IMAGE=node:22.23.4-bookworm-slim@sha256:4b150b48b4116e2a22f2c39cc27025fbf4f153e2078fd3b14d159fdb5c7279da
-ARG RUNTIME_IMAGE=gcr.io/distroless/nodejs22-debian13:nonroot@sha256:df9874dc88ade797f8d64afe03815591fc71eb3d8d4a86bf2bda04275b21dab1
+# The build image uses the same Debian release as the runtime (trixie = debian13).
+ARG BUILD_IMAGE=node:26.15.1-trixie-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b
+ARG RUNTIME_IMAGE=gcr.io/distroless/nodejs26-debian13:nonroot@sha256:1999add58ac3e8267655ac284abb7a518edd4bc39c2d41fa77beb50844421661
 
 # ---------------------------------------------------------------------------------------
 FROM ${BUILD_IMAGE} AS build
@@ -22,7 +23,20 @@ ENV CI=true \
 WORKDIR /src
 
 # pnpm comes from corepack, pinned to the exact version in package.json#packageManager.
-RUN corepack enable && corepack prepare pnpm@12.15.0 --activate
+# Node.js 25+ no longer bundles corepack, so it is installed first at a pinned version, from
+# a tarball whose sha512 is checked before npm installs it.
+# To update: change COREPACK_VERSION and COREPACK_SHA512 together, here, in
+# .github/workflows/ci.yml (CI fails if they differ) and in README.md. The hex sha512 is
+# the registry integrity decoded:
+#   npm view corepack@<version> dist.integrity | sed 's/^sha512-//' | base64 -d | xxd -p -c 256
+ARG COREPACK_VERSION=0.37.0
+ARG COREPACK_SHA512=514c0655b4f1ef3deda2b51d2625ee957ca16d4e53d4a0a95da984e6897408ea0ed7bf9bae97f6ea3cb97a166f1b42e8e2d8f6291235fdcee8424858196ad38b
+RUN cd /tmp && \
+    npm pack --silent "corepack@${COREPACK_VERSION}" && \
+    echo "${COREPACK_SHA512}  corepack-${COREPACK_VERSION}.tgz" | sha512sum -c - && \
+    npm install --global --ignore-scripts "./corepack-${COREPACK_VERSION}.tgz" && \
+    rm "corepack-${COREPACK_VERSION}.tgz" && \
+    corepack enable && corepack prepare pnpm@12.15.0 --activate
 
 # Dependencies first, for layer caching. pnpm-workspace.yaml carries the supply-chain
 # settings (minimumReleaseAge, trustPolicy, strictDepBuilds); they apply here as in CI.
