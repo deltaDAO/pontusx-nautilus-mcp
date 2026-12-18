@@ -155,7 +155,7 @@ Inside `apps/gateway`:
 
 ## Local development
 
-Requirements: Node.js 26.15.0 or later and pnpm (the version pinned in `package.json`, enabled
+Requirements: Node.js 26.15.1 or later and pnpm (the version pinned in `package.json`, enabled
 through corepack). Use pnpm only; the supply-chain settings in `pnpm-workspace.yaml` depend
 on it. Node.js 25 and later no longer bundle corepack, so install it first, at the version
 and sha512 that CI and the `Dockerfile` pin. The commands below download the tarball, check

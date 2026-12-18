@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  NODE_VERSION: "26.15.0"
+  NODE_VERSION: "26.15.1"
   # Node.js 25+ no longer bundles corepack; it is installed at this exact version, from a
   # tarball checked against COREPACK_SHA512 (hex of the registry dist.integrity sha512).
   # Change both together, also in Dockerfile and README.md; a step below fails if they differ.

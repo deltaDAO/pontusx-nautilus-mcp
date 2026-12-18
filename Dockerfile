@@ -9,8 +9,8 @@
 # digest with `docker buildx imagetools inspect <image>:<tag>` and change both tag and digest.
 
 # The build image uses the same Debian release as the runtime (trixie = debian13).
-ARG BUILD_IMAGE=node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818
-ARG RUNTIME_IMAGE=gcr.io/distroless/nodejs26-debian13:nonroot@sha256:98f3e55809fbef854a14bbcfc7a83e70906ff818643b60ff1c997a1c9ff49ac9
+ARG BUILD_IMAGE=node:26.15.1-trixie-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b
+ARG RUNTIME_IMAGE=gcr.io/distroless/nodejs26-debian13:nonroot@sha256:1999add58ac3e8267655ac284abb7a518edd4bc39c2d41fa77beb50844421661
 
 # ---------------------------------------------------------------------------------------
 FROM ${BUILD_IMAGE} AS build
