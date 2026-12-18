@@ -290,7 +290,9 @@ echo "$BAO_ACTIVE_SVC"
 BAO_STS="${BAO_ACTIVE_SVC#service/}"; BAO_STS="${BAO_STS%-active}"
 kubectl -n "$NS" get statefulset "$BAO_STS"
 # Catalog operations, setup.sh and test signatures go to the active node through this
-# Service (the signer uses it too). From a workstation, in a second terminal:
+# Service (the signer uses it too). From a workstation, in a second terminal (NS and
+# BAO_ACTIVE_SVC are not set there: set them again, or substitute the namespace and the
+# Service echoed above):
 #   kubectl -n "$NS" port-forward "$BAO_ACTIVE_SVC" 8200:8200
 export BAO_ADDR=https://127.0.0.1:8200 BAO_CACERT=<CA of the OpenBao listener>
 export BAO_TOKEN=<short-lived admin token, as in section 2>   # in the shell only
