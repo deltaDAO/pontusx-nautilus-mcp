@@ -7,14 +7,14 @@
 #
 # <source> is the plugin repository at a reviewed commit: a local checkout
 # (../openbao-plugin-secp256k1) or a git URL pinned to a commit
-# (https://github.com/deltaDAO/openbao-plugin-secp256k1.git#c8f24bd8d1132342dbffdcc9bc9a8a6ab947bd4a).
+# (https://github.com/deltaDAO/openbao-plugin-secp256k1.git#ef86895573860695f41da36241ea98035e3bf8f1).
 #
 # The image only carries the plugin binary, its sha256, LICENSE/NOTICE and a copy script.
 # It is used as an init container that copies the binary into OpenBao's plugin_directory
 # after checking the sha256 against the value pinned in the Helm values (see
 # install-plugin.sh). The OpenBao image itself stays the unmodified upstream image.
 
-ARG GO_IMAGE=golang:1.26.10-alpine3.24@sha256:a2012b4a1d1f9f7e9f44e0d39b805a901e856b1dd80b4e6ee4338db547050308
+ARG GO_IMAGE=golang:1.26.12-alpine3.24@sha256:331a6c8bb44067c328e5bf9b1dece056b1583432ece8f14fd160166c12fc98ef
 ARG RUNTIME_IMAGE=alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
 FROM ${GO_IMAGE} AS build

@@ -486,7 +486,7 @@ openbao:
         imagePullPolicy: IfNotPresent
         env:
           - name: EXPECTED_SHA256
-            value: 762486bdb7edaac6bdef147611673aeeecb4ea19aa07b0642775d84f4ad3d13c
+            value: 072175aeb0a3ea5bc43a0fe9365a4497ca346fa46ef298a7f2017e8d2af73822
           - name: TARGET_DIR
             value: /openbao/plugins
         securityContext:
