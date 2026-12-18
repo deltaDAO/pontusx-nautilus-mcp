@@ -129,7 +129,9 @@ BAO_ACTIVE_SVC="$(kubectl -n "$NS" get svc -o name \
 echo "$BAO_ACTIVE_SVC"
 BAO_STS="${BAO_ACTIVE_SVC#service/}"; BAO_STS="${BAO_STS%-active}"
 kubectl -n "$NS" get statefulset "$BAO_STS"
-# In a second terminal: kubectl -n "$NS" port-forward "$BAO_ACTIVE_SVC" 8200:8200
+# In a second terminal (NS and BAO_ACTIVE_SVC are not set there: set them again, or
+# substitute the namespace and the Service echoed above):
+#   kubectl -n "$NS" port-forward "$BAO_ACTIVE_SVC" 8200:8200
 export BAO_ADDR=https://127.0.0.1:8200 BAO_CACERT=<CA of the OpenBao listener>
 export BAO_TOKEN=<short-lived admin token, as in section 2>   # in the shell only
 for i in 0 1 2; do   # HA Mode of each pod: standby or active
@@ -153,9 +155,16 @@ replacement_up() {
 replacement_up &&
   kubectl -n "$NS" wait --for=jsonpath='{.status.phase}'=Running pod/"$POD" --timeout=5m &&
   echo "$POD is Running: unseal it"
-# Shamir: three custodians run `bao operator unseal` in the new pod (KMS: automatic).
-# Then: bao status shows Sealed false and Version 2.6.6; autopilot (admin token) shows
-# Healthy true and every server a voter and healthy.
+```
+
+With Shamir seals, three custodians run `bao operator unseal` in the new pod (with KMS it
+unseals automatically).
+
+Run only after the first block printed `Running` and the pod is unsealed. `bao status`
+then shows Sealed false and Version 2.6.6; autopilot (admin token) shows Healthy true and
+every server a voter and healthy.
+
+```sh
 kubectl -n "$NS" wait --for=condition=Ready pod/"$POD" --timeout=5m &&
   kubectl -n "$NS" exec "$POD" -- bao status &&
   bao operator raft autopilot state
