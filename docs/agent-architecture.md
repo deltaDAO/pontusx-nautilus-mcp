@@ -458,11 +458,11 @@ originally Kaleido's ethsign):
 - **Dependencies:** signing uses decred `secp256k1/v4` (RFC 6979, low-S); go-ethereum, btcd
   and the TRON SDK are gone. The plugin is built on the OpenBao SDK 2.6.x.
 - **Supply chain:**
-  - `govulncheck`: no reachable vulnerabilities. One unfixed x/crypto advisory is not
-    reachable. go-jose v4.1.6 and x/net v0.62.0 clear the HIGH findings Trivy reported
-    (deltaDAO/openbao-plugin-secp256k1#1).
+  - `govulncheck` (Go 1.26.12): no vulnerabilities. go-jose v4.1.6
+    (deltaDAO/openbao-plugin-secp256k1#1) and x/net v0.64.0 with x/crypto v0.60.0 clear the
+    HIGH findings Trivy reported and the x/crypto `openpgp` advisory (GO-2026-5932).
   - Dependencies are vendored and the build runs without network, reproducibly (amd64
-    `47d5fee0…`, arm64 `e7f81f8b…`).
+    `072175ae…`, arm64 `1c27b9e5…`).
 - **Licenses:** all 51 linked modules are MIT, BSD, ISC, Apache-2.0 or MPL-2.0 (unmodified).
   We ship LICENSE, NOTICE (Kaleido attribution), the modifications are marked in each file
   and in the CHANGELOG, and THIRD_PARTY_NOTICES lists every module.

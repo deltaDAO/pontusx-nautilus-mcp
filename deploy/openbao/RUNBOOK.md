@@ -24,7 +24,7 @@ Files: `policies/signer.hcl`, `policies/gateway.hcl`, `setup.sh`, `server.hcl`,
    maintained fork) and record the sha256 it prints:
    ```sh
    docker buildx build --platform linux/amd64 \
-     --build-context plugin-src=https://github.com/deltaDAO/openbao-plugin-secp256k1.git#c8f24bd8d1132342dbffdcc9bc9a8a6ab947bd4a \
+     --build-context plugin-src=https://github.com/deltaDAO/openbao-plugin-secp256k1.git#ef86895573860695f41da36241ea98035e3bf8f1 \
      -t <registry>/nautilus-mcp-openbao-plugin:<commit> deploy/openbao/plugin
    docker run --rm --entrypoint cat <registry>/nautilus-mcp-openbao-plugin:<commit> /plugin/secpsign.sha256
    ```

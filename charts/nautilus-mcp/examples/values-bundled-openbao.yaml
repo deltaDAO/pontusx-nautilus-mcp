@@ -87,7 +87,7 @@ openbao:
         image: ghcr.io/deltadao/nautilus-mcp-openbao-plugin:<plugin-commit>@sha256:0000000000000000000000000000000000000000000000000000000000000000
         imagePullPolicy: IfNotPresent
         env:
-          - { name: EXPECTED_SHA256, value: 47d5fee0f7898c69fc3eab0ec9fb212292ead729f99da79458302e786ff0144f }
+          - { name: EXPECTED_SHA256, value: 072175aeb0a3ea5bc43a0fe9365a4497ca346fa46ef298a7f2017e8d2af73822 }
           - { name: TARGET_DIR, value: /openbao/plugins }
         securityContext:
           runAsNonRoot: true
