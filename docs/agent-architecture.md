@@ -534,5 +534,5 @@ history. Two findings need work outside this repository:
 | b | Does Keycloak 26.x with a pre-registered public client work with Claude Code as the MCP client? |
 | c | Can nautilus use a node JWT instead of signing every request? (`Nautilus.create` always builds its node client from the signer.) |
 | d | Does a Gaia-X `vc+jwt` present end to end through pontusx-node and verifier-api2 with an access key? nautilus 2.0.0-beta.4 verified a Gaia-X L1 asset with wallet-api2; the gateway path is not yet tested end to end. |
-| e | Does the secp256k1 plugin run on pinned OpenBao 2.6.x with KMS auto-unseal? **Partly answered:** `openbao-plugin-secp256k1` runs on OpenBao 2.6.4 (dev seal, compose); KMS auto-unseal not yet tested. |
+| e | Does the secp256k1 plugin run on pinned OpenBao 2.6.x with KMS auto-unseal? **Partly answered:** `openbao-plugin-secp256k1` runs on OpenBao 2.6.6 (dev seal, compose); KMS auto-unseal not yet tested. |
 | f | Do the MCP SDK v2 Tasks extension and URL elicitation work inside NestJS 12? **Partly answered:** SDK 2.4 has no Tasks support (fallback: `get_job` polling); URL elicitation is supported (`UrlElicitationRequiredError`, `ElicitRequestURLParams`). |
